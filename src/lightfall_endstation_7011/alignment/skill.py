@@ -427,6 +427,24 @@ def _plot_convergence_impl(cycles: list, *, lift_tol: float = 10.0, theta_tol: f
     }
 
 
+_AGENTS_REGISTERED = False
+
+
+def _register_agent_dir() -> None:
+    """Register the packaged agent specs (endstation-7011) once per process."""
+    global _AGENTS_REGISTERED
+    if _AGENTS_REGISTERED:
+        return
+    _AGENTS_REGISTERED = True
+    try:
+        from lightfall.agents.registry import AgentSpecRegistry
+
+        AgentSpecRegistry.get_instance().register_scope_dir(
+            "beamline", Path(__file__).parent.parent / "agents")
+    except Exception as ex:  # noqa: BLE001 - the agent spec is optional; never break plugin load
+        logger.warning(f"could not register 7.0.1.1 agent specs: {ex!r}")
+
+
 class ReflectionAlignmentAgent(ToolPlugin):
     """Skill that drives reflection-geometry sample alignment.
 
@@ -435,6 +453,10 @@ class ReflectionAlignmentAgent(ToolPlugin):
     quick reads, and plotting. Scans, run polling, run-data display, and
     motor moves all reuse existing Lightfall acquisition tools.
     """
+
+    def __init__(self) -> None:
+        super().__init__()
+        _register_agent_dir()
 
     def get_skill_dir(self) -> Path:
         return Path(__file__).parent.parent / "skills" / "reflection_alignment"
