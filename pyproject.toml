@@ -49,6 +49,9 @@ Repository = "https://github.com/als-controls/lightfall-endstation-7011"
 [project.entry-points."lightfall.plugins"]
 lightfall_endstation_7011 = "lightfall_endstation_7011.manifest:manifest"
 
+[project.entry-points.lightfall_stories]
+endstation_7011 = "lightfall_endstation_7011.stories"
+
 [project.entry-points."lightfall_pipelines.pipeline"]
 variance = "lightfall_endstation_7011.pipelines:VariancePipeline"
 

@@ -34,7 +34,7 @@ def test_reflection_plugin_registers_the_spec():
 def test_story_names_the_spec():
     from lightfall.stories.model import load_story
 
-    story = load_story(Path(__file__).parents[1] / "stories" / "reflection-alignment.story.yaml")
+    story = load_story(AGENTS.parent / "stories" / "reflection-alignment.story.yaml")
     assert story.agents.assistant == "endstation-7011"
 
 
