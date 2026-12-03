@@ -1,6 +1,7 @@
 # Port of lightfall.eval's reflection_alignment scenario (same prompt and operator replies),
 # run against this package's endstation-7011 assistant and its alignment procedure.
-#   python -m lightfall.stories run stories/reflection-alignment.story.yaml --inject
+#   python -m lightfall.stories run src/lightfall_endstation_7011/stories/reflection-alignment.story.yaml --inject
+# (shipped through the lightfall_stories entry point: the Stories panel lists it under this plugin)
 title: Align the sample in reflection geometry (7.0.1.1)
 tags: [eval, alignment, 7011]
 driver: assistant
