@@ -25,3 +25,7 @@ htmlcov/
 # Local
 .venv/
 .env
+
+# Superpowers specs/plans stay local
+docs/superpowers/
+.superpowers/
