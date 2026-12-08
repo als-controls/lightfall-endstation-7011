@@ -1,0 +1,2292 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--Saved on 2025-10-14 16:11:55 by hjhuang-->
+<display version="2.0.0">
+  <name>BL0701_ES1</name>
+  <macros>
+    <bl>BL0701</bl>
+    <dir_bob>../BobFiles/</dir_bob>
+    <dir_img>../Images/</dir_img>
+    <s>FE07</s>
+    <sector>FE07</sector>
+  </macros>
+  <width>1024</width>
+  <height>768</height>
+  <background_color>
+    <color red="255" green="245" blue="207" alpha="0">
+    </color>
+  </background_color>
+  <widget type="rectangle" version="2.0.0">
+    <name>~~ServiceFrame~~</name>
+    <x>191</x>
+    <y>93</y>
+    <width>833</width>
+    <height>664</height>
+    <line_color>
+      <color name="MAJOR" red="255" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color name="Transparent" red="255" green="255" blue="255" alpha="0">
+      </color>
+    </background_color>
+    <transparent>true</transparent>
+    <rules>
+      <rule name="visible" prop_id="visible" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>true</value>
+        </exp>
+        <exp bool_exp="true">
+          <value>false</value>
+        </exp>
+        <pv_name>$(bl):ES1:ServiceSt</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)2:VVR001:PassBeam2_6</name>
+    <x>272</x>
+    <y>152</y>
+    <width>8</width>
+    <height>170</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)2:VVR001:PassBeam2_12</name>
+    <x>894</x>
+    <y>551</y>
+    <width>8</width>
+    <height>58</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)2:VVR001:PassBeam2_11</name>
+    <x>954</x>
+    <y>394</y>
+    <width>8</width>
+    <height>120</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)BL0:VVR101:PassBeam_13</name>
+    <x>539</x>
+    <y>525</y>
+    <width>370</width>
+    <height>8</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+    <rules>
+      <rule name="bgColor" prop_id="background_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+      <rule name="lineColor" prop_id="line_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_29</name>
+    <x>847</x>
+    <y>508</y>
+    <width>144</width>
+    <height>45</height>
+    <line_width>2</line_width>
+    <line_color>
+      <color red="0" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)BL0:VVR101:PassBeam_12</name>
+    <x>78</x>
+    <y>598</y>
+    <width>370</width>
+    <height>8</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+    <rules>
+      <rule name="bgColor" prop_id="background_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+      <rule name="lineColor" prop_id="line_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)2:VVR001:PassBeam2_10</name>
+    <x>404</x>
+    <y>587</y>
+    <width>8</width>
+    <height>100</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)2:VVR001:PassBeam2_9</name>
+    <x>517</x>
+    <y>567</y>
+    <width>8</width>
+    <height>150</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)2:VVR001:PassBeam2_7</name>
+    <x>417</x>
+    <y>381</y>
+    <width>8</width>
+    <height>200</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)BL0:VVR101:PassBeam_9</name>
+    <x>436</x>
+    <y>335</y>
+    <width>370</width>
+    <height>8</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+    <rules>
+      <rule name="bgColor" prop_id="background_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+      <rule name="lineColor" prop_id="line_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)BL0:VVR101:PassBeam_6</name>
+    <x>126</x>
+    <y>335</y>
+    <width>150</width>
+    <height>8</height>
+    <line_color>
+      <color name="MAJOR" red="255" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color name="MAJOR" red="255" green="0" blue="0">
+      </color>
+    </background_color>
+    <rules>
+      <rule name="bgColor" prop_id="background_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR116:PassBeam</pv_name>
+      </rule>
+      <rule name="lineColor" prop_id="line_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR116:PassBeam</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)2:VVR001:PassBeam2_4</name>
+    <x>863</x>
+    <y>194</y>
+    <width>8</width>
+    <height>160</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)BL0:VVR101:PassBeam_6</name>
+    <x>22</x>
+    <y>337</y>
+    <height>8</height>
+    <line_color>
+      <color name="MAJOR" red="255" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color name="MAJOR" red="255" green="0" blue="0">
+      </color>
+    </background_color>
+    <rules>
+      <rule name="bgColor" prop_id="background_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR115:PassBeam</pv_name>
+      </rule>
+      <rule name="lineColor" prop_id="line_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR115:PassBeam</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>title_label</name>
+    <text>Beamline 7.0.1 Cosmic Equipment Protection System</text>
+    <x>257</x>
+    <y>15</y>
+    <width>488</width>
+    <height>29</height>
+    <font>
+      <font family="Arial" style="BOLD" size="16.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101</name>
+    <macros>
+      <label>VVR116</label>
+      <valve>$(bl):VVR116:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible>$(bl):ES1:ManualSt</nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):CCG116:OK</no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv>$(bl):ES1:ManualSt</no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve.bob</file>
+    <x>99</x>
+    <y>288</y>
+    <width>75</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_8</name>
+    <macros>
+      <label>BR Vac</label>
+      <vac_pv>$(bl):BRVac:OK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>31</x>
+    <y>270</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_10</name>
+    <macros>
+      <label>LL Arm Out</label>
+      <vac_pv>BL0701:TransferArm:Retracted</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>467</x>
+    <y>477</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_5</name>
+    <macros>
+      <label>VVR1102</label>
+      <valve>$(bl):VVR1102:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible>false</nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv></no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>false</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>false</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_side.bob</file>
+    <x>798</x>
+    <y>244</y>
+    <width>120</width>
+    <height>65</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_4</name>
+    <x>782</x>
+    <y>316</y>
+    <width>144</width>
+    <height>45</height>
+    <line_width>2</line_width>
+    <line_color>
+      <color red="0" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_8</name>
+    <x>255</x>
+    <y>279</y>
+    <width>187</width>
+    <height>130</height>
+    <line_color>
+      <color red="102" green="102" blue="102">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_8</name>
+    <text>Beam</text>
+    <x>25</x>
+    <y>313</y>
+    <width>35</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="12.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_14</name>
+    <text>Endstation</text>
+    <x>314</x>
+    <y>288</y>
+    <width>80</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+    <foreground_color>
+      <color red="0" green="0" blue="255">
+      </color>
+    </foreground_color>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_8</name>
+    <macros>
+      <label>CG117</label>
+      <vac_pv>$(bl):CG117:LoOK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>288</x>
+    <y>365</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_18</name>
+    <text>Lo</text>
+    <x>269</x>
+    <y>367</y>
+    <width>35</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_9</name>
+    <macros>
+      <label>Hi</label>
+      <vac_pv>$(bl):CG117:HiOK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>358</x>
+    <y>365</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_19</name>
+    <text>Caution: In Service Mode. All Interlocks are overridden. Operate at your own risk.</text>
+    <x>80</x>
+    <y>647</y>
+    <width>160</width>
+    <height>78</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+    <background_color>
+      <color name="Attention" red="255" green="160" blue="0">
+      </color>
+    </background_color>
+    <transparent>false</transparent>
+    <rules>
+      <rule name="visible" prop_id="visible" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>true</value>
+        </exp>
+        <exp bool_exp="true">
+          <value>false</value>
+        </exp>
+        <pv_name>BL0403ES2:LL:ServiceSt</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_20</name>
+    <x>46</x>
+    <y>389</y>
+    <width>84</width>
+    <height>84</height>
+    <line_color>
+      <color name="Attention" red="255" green="160" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color name="Attention" red="255" green="160" blue="0">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="led" version="2.0.0">
+    <name>ok_1</name>
+    <pv_name>$(bl):ES1:ManualSt</pv_name>
+    <x>55</x>
+    <y>409</y>
+    <width>18</width>
+    <height>18</height>
+    <off_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </off_color>
+    <on_color>
+      <color name="OK" red="0" green="255" blue="0">
+      </color>
+    </on_color>
+    <border_alarm_sensitive>false</border_alarm_sensitive>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_52</name>
+    <text>Manual</text>
+    <x>76</x>
+    <y>410</y>
+    <width>47</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="12.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>service req_5</name>
+    <macros>
+      <req>$(bl):ES1:ManualReq</req>
+    </macros>
+    <file>$(dir_bob)invisible_req.bob</file>
+    <x>53</x>
+    <y>404</y>
+    <width>22</width>
+    <height>22</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="led" version="2.0.0">
+    <name>ok_2</name>
+    <pv_name>$(bl):ES1:AutoSt</pv_name>
+    <x>55</x>
+    <y>429</y>
+    <width>18</width>
+    <height>18</height>
+    <off_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </off_color>
+    <on_color>
+      <color name="OK" red="0" green="255" blue="0">
+      </color>
+    </on_color>
+    <border_alarm_sensitive>false</border_alarm_sensitive>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_53</name>
+    <text>Auto</text>
+    <x>76</x>
+    <y>430</y>
+    <width>47</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="12.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="led" version="2.0.0">
+    <name>ok_3</name>
+    <pv_name>$(bl):ES1:ServiceSt</pv_name>
+    <x>55</x>
+    <y>449</y>
+    <width>19</width>
+    <height>18</height>
+    <off_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </off_color>
+    <on_color>
+      <color name="OK" red="0" green="255" blue="0">
+      </color>
+    </on_color>
+    <border_alarm_sensitive>false</border_alarm_sensitive>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_54</name>
+    <text>Service</text>
+    <x>76</x>
+    <y>450</y>
+    <width>48</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="12.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>service req_7</name>
+    <macros>
+      <req>$(bl):ES1:ServiceReq</req>
+    </macros>
+    <file>$(dir_bob)invisible_req.bob</file>
+    <x>54</x>
+    <y>448</y>
+    <width>22</width>
+    <height>22</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_55</name>
+    <text>Chamber</text>
+    <x>319</x>
+    <y>307</y>
+    <width>80</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+    <foreground_color>
+      <color red="0" green="0" blue="255">
+      </color>
+    </foreground_color>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_8</name>
+    <macros>
+      <label>CCG116</label>
+      <vac_pv>$(bl):CCG116:OK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>287</x>
+    <y>339</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101</name>
+    <macros>
+      <label>VVR1120</label>
+      <valve>$(bl):VVR1120:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible></nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):CCG116:OKLL</no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_nofault.bob</file>
+    <x>466</x>
+    <y>287</y>
+    <width>70</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_56</name>
+    <text>Main Turbo Pump</text>
+    <x>556</x>
+    <y>300</y>
+    <width>101</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="12.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_1</name>
+    <macros>
+      <label>VVR1101</label>
+      <valve>$(bl):VVR1101:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible></nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):CCG116:OKLL</no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_nofault.bob</file>
+    <x>703</x>
+    <y>286</y>
+    <width>70</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_57</name>
+    <text>Main Backing Pump</text>
+    <x>795</x>
+    <y>330</y>
+    <width>129</width>
+    <height>16</height>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_22</name>
+    <x>822</x>
+    <y>173</y>
+    <width>96</width>
+    <height>45</height>
+    <line_width>2</line_width>
+    <line_color>
+      <color red="0" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_58</name>
+    <text>DPRF High</text>
+    <x>834</x>
+    <y>179</y>
+    <width>89</width>
+    <height>16</height>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_59</name>
+    <text>Vacuum</text>
+    <x>843</x>
+    <y>196</y>
+    <width>59</width>
+    <height>16</height>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_9</name>
+    <macros>
+      <label>CG1101</label>
+      <vac_pv>$(bl):CG1101:OK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>815</x>
+    <y>366</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_10</name>
+    <macros>
+      <label>Overtemp</label>
+      <vac_pv>$(bl):Camera:OverTempOK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>991</x>
+    <y>990</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_11</name>
+    <macros>
+      <label>Undertemp</label>
+      <vac_pv>$(bl):Camera:UnderTempOK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>991</x>
+    <y>1013</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_12</name>
+    <macros>
+      <label>Power Supply Out</label>
+      <vac_pv>$(bl):Camera:PowerSupplyOK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>991</x>
+    <y>1037</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="polyline" version="2.0.0">
+    <name>Polyline</name>
+    <x>272</x>
+    <y>312</y>
+    <width>1</width>
+    <height>1</height>
+    <points>
+      <point x="0.0" y="0.0">
+      </point>
+    </points>
+  </widget>
+  <widget type="action_button" version="3.0.0">
+    <name>Action Button</name>
+    <actions>
+      <action type="write_pv">
+        <pv_name>BL1202ES2:HV:EnableReq</pv_name>
+        <value>1</value>
+        <description>WritePV</description>
+      </action>
+    </actions>
+    <text>Enable</text>
+    <x>822</x>
+    <y>1036</y>
+    <width>45</width>
+    <height>25</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="12.0">
+      </font>
+    </font>
+    <tooltip>$(actions)</tooltip>
+  </widget>
+  <widget type="led" version="2.0.0">
+    <name>ok_7</name>
+    <pv_name>$(bl):Camera:PowerEnabled</pv_name>
+    <x>840</x>
+    <y>980</y>
+    <width>15</width>
+    <height>15</height>
+    <off_color>
+      <color name="ActiveText" red="255" green="255" blue="0">
+      </color>
+    </off_color>
+    <on_color>
+      <color name="Write_Background" red="128" green="255" blue="255">
+      </color>
+    </on_color>
+    <border_alarm_sensitive>false</border_alarm_sensitive>
+  </widget>
+  <widget type="polyline" version="2.0.0">
+    <name>Polyline_1</name>
+    <x>1121</x>
+    <y>247</y>
+    <width>1</width>
+    <height>1</height>
+    <points>
+      <point x="0.0" y="0.0">
+      </point>
+    </points>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)BL0:VVR101:PassBeam_11</name>
+    <x>114</x>
+    <y>149</y>
+    <width>166</width>
+    <height>8</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+    <rules>
+      <rule name="bgColor" prop_id="background_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+      <rule name="lineColor" prop_id="line_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_2</name>
+    <macros>
+      <label>VVR1111</label>
+      <valve>$(bl):VVR1111:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible></nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):VVR116:IsClosed</no1_pv>
+      <no1_visible>true</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_nofault.bob</file>
+    <x>192</x>
+    <y>103</y>
+    <width>70</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Shield Wall_54</name>
+    <text>Vent</text>
+    <x>92</x>
+    <y>119</y>
+    <width>47</width>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="picture" version="2.0.0">
+    <name>Picture</name>
+    <file>../Images/n2_left.png</file>
+    <x>80</x>
+    <y>135</y>
+    <width>58</width>
+    <height>39</height>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_62</name>
+    <text>Mode</text>
+    <x>75</x>
+    <y>390</y>
+    <width>44</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="12.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_6</name>
+    <macros>
+      <label>VVR1104</label>
+      <valve>$(bl):VVR1104:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible>false</nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv></no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>false</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>false</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_side.bob</file>
+    <x>352</x>
+    <y>418</y>
+    <width>120</width>
+    <height>65</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_26</name>
+    <x>362</x>
+    <y>503</y>
+    <width>187</width>
+    <height>117</height>
+    <line_color>
+      <color red="102" green="102" blue="102">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_65</name>
+    <text>LoadLock</text>
+    <x>421</x>
+    <y>513</y>
+    <width>80</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+    <foreground_color>
+      <color red="0" green="0" blue="255">
+      </color>
+    </foreground_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_66</name>
+    <text>Chamber</text>
+    <x>424</x>
+    <y>529</y>
+    <width>80</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+    <foreground_color>
+      <color red="0" green="0" blue="255">
+      </color>
+    </foreground_color>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_17</name>
+    <macros>
+      <label>CG119</label>
+      <vac_pv>$(bl):CG119:LoOK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>405</x>
+    <y>560</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_67</name>
+    <text>Lo</text>
+    <x>386</x>
+    <y>562</y>
+    <width>35</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_18</name>
+    <macros>
+      <label>Hi</label>
+      <vac_pv>$(bl):CG119:HiOK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>475</x>
+    <y>560</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_7</name>
+    <macros>
+      <label>VVR1103</label>
+      <valve>$(bl):VVR1103:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible>false</nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv></no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>false</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>false</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_side.bob</file>
+    <x>451</x>
+    <y>646</y>
+    <width>120</width>
+    <height>65</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_27</name>
+    <x>480</x>
+    <y>718</y>
+    <width>79</width>
+    <height>45</height>
+    <line_width>2</line_width>
+    <line_color>
+      <color red="0" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_68</name>
+    <text>Door Diff</text>
+    <x>492</x>
+    <y>724</y>
+    <width>62</width>
+    <height>16</height>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_69</name>
+    <text>Pump</text>
+    <x>501</x>
+    <y>741</y>
+    <width>41</width>
+    <height>16</height>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_9</name>
+    <macros>
+      <label>VVR1109</label>
+      <valve>$(bl):VVR1109:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible>$(bl)"ES1:ServiceSt</nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):CCG116:OK</no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv>$(bl):VVR1105:IsClosed</no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv>$(bl):ES1:ServiceSt</no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_nofault.bob</file>
+    <x>291</x>
+    <y>550</y>
+    <width>70</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_28</name>
+    <x>157</x>
+    <y>579</y>
+    <width>113</width>
+    <height>45</height>
+    <line_width>2</line_width>
+    <line_color>
+      <color red="0" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_70</name>
+    <text>Overpressure</text>
+    <x>173</x>
+    <y>584</y>
+    <width>89</width>
+    <height>16</height>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_71</name>
+    <text>Release</text>
+    <x>190</x>
+    <y>602</y>
+    <width>68</width>
+    <height>16</height>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_10</name>
+    <macros>
+      <label>VVR1110</label>
+      <valve>$(bl):VVR1110:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible></nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):CCG116:OKLL</no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_nofault.bob</file>
+    <x>98</x>
+    <y>552</y>
+    <width>70</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Shield Wall_55</name>
+    <text>Vent</text>
+    <x>45</x>
+    <y>568</y>
+    <width>47</width>
+    <font>
+      <font family="Liberation Sans" style="BOLD" size="14.0">
+      </font>
+    </font>
+  </widget>
+  <widget type="picture" version="2.0.0">
+    <name>Picture_1</name>
+    <file>../Images/n2_left.png</file>
+    <x>33</x>
+    <y>584</y>
+    <width>58</width>
+    <height>39</height>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_11</name>
+    <macros>
+      <label>VVR1105</label>
+      <valve>$(bl):VVR1105:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible></nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):CG119:LoOK</no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv>$(bl):TP115:IsReady</no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_nofault.bob</file>
+    <x>571</x>
+    <y>478</y>
+    <width>70</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR001_9</name>
+    <macros>
+      <label>TP115</label>
+      <nc1_pv>$(bl):VVR1120:IsClosed</nc1_pv>
+      <nc2_pv></nc2_pv>
+      <nc2_visible>false</nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <no1_pv></no1_pv>
+      <no2_pv></no2_pv>
+      <no2_visible>false</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>false</no3_visible>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <tp>$(bl):TP115:</tp>
+    </macros>
+    <file>../BobFiles/tp_right.bob</file>
+    <x>902</x>
+    <y>990</y>
+    <width>78</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_12</name>
+    <macros>
+      <label>VVR1106</label>
+      <valve>$(bl):VVR1106:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible></nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):CCG116:OKLL</no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_nofault.bob</file>
+    <x>770</x>
+    <y>476</y>
+    <width>70</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)BL0:VVR101:PassBeam_15</name>
+    <x>527</x>
+    <y>601</y>
+    <width>370</width>
+    <height>8</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+    <rules>
+      <rule name="bgColor" prop_id="background_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+      <rule name="lineColor" prop_id="line_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_13</name>
+    <macros>
+      <label>VVR1108</label>
+      <valve>$(bl):VVR1108:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible></nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv>$(bl):CG1102:OK</no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv>$(bl):VVR1105:IsClosed</no2_pv>
+      <no2_visible>true</no2_visible>
+      <no3_pv>$(bl):VVR1106:IsClosed</no3_pv>
+      <no3_visible>true</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_nofault.bob</file>
+    <x>632</x>
+    <y>554</y>
+    <width>70</width>
+    <height>80</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_73</name>
+    <text>Main Backing Pump</text>
+    <x>860</x>
+    <y>522</y>
+    <width>129</width>
+    <height>16</height>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:VVR101_14</name>
+    <macros>
+      <label>VVR1107</label>
+      <valve>$(bl):VVR1107:</valve>
+      <nc1_pv></nc1_pv>
+      <nc1_visible>false</nc1_visible>
+      <nc2_pv></nc2_pv>
+      <nc2_visible>false</nc2_visible>
+      <nc3_visible>false</nc3_visible>
+      <nc4_visible>false</nc4_visible>
+      <nc5_visible>false</nc5_visible>
+      <nc6_visible>false</nc6_visible>
+      <nc7_visible>false</nc7_visible>
+      <nc8_visible>false</nc8_visible>
+      <nc9_visible>false</nc9_visible>
+      <nc10_visible>false</nc10_visible>
+      <nc11_visible>false</nc11_visible>
+      <nc12_visible>false</nc12_visible>
+      <nc13_visible>false</nc13_visible>
+      <nc14_visible>false</nc14_visible>
+      <nc15_visible>false</nc15_visible>
+      <nc16_visible>false</nc16_visible>
+      <no1_pv></no1_pv>
+      <no1_visible>false</no1_visible>
+      <no2_pv></no2_pv>
+      <no2_visible>false</no2_visible>
+      <no3_pv></no3_pv>
+      <no3_visible>false</no3_visible>
+      <no4_pv></no4_pv>
+      <no4_visible>false</no4_visible>
+      <no5_visible>false</no5_visible>
+      <no6_visible>false</no6_visible>
+      <no7_visible>false</no7_visible>
+      <no8_visible>false</no8_visible>
+      <no9_visible>false</no9_visible>
+      <no10_visible>false</no10_visible>
+      <no11_visible>false</no11_visible>
+      <no12_visible>false</no12_visible>
+      <no13_visible>false</no13_visible>
+      <no14_visible>false</no14_visible>
+      <no15_visible>false</no15_visible>
+      <no16_visible>false</no16_visible>
+    </macros>
+    <file>$(dir_bob)valve_side.bob</file>
+    <x>889</x>
+    <y>441</y>
+    <width>120</width>
+    <height>65</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_30</name>
+    <x>910</x>
+    <y>381</y>
+    <width>96</width>
+    <height>45</height>
+    <line_width>2</line_width>
+    <line_color>
+      <color red="0" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_74</name>
+    <text>DPRF High</text>
+    <x>922</x>
+    <y>387</y>
+    <width>89</width>
+    <height>16</height>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_75</name>
+    <text>Vacuum</text>
+    <x>931</x>
+    <y>404</y>
+    <width>59</width>
+    <height>16</height>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_19</name>
+    <macros>
+      <label>CCG118</label>
+      <vac_pv>$(bl):CCG118:OK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>637</x>
+    <y>442</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>$(s)BL0:FVS001_20</name>
+    <macros>
+      <label>CG1102</label>
+      <vac_pv>$(bl):CG1102:OK</vac_pv>
+    </macros>
+    <file>$(dir_bob)vac_raw.bob</file>
+    <x>852</x>
+    <y>476</y>
+    <width>144</width>
+    <height>23</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="textupdate" version="2.0.0">
+    <name>ig_analog</name>
+    <pv_name>$(bl):CCG116:Analog:Torr</pv_name>
+    <x>642</x>
+    <y>421</y>
+    <width>55</width>
+    <height>17</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="11.0">
+      </font>
+    </font>
+    <background_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </background_color>
+    <format>2</format>
+    <horizontal_alignment>1</horizontal_alignment>
+    <vertical_alignment>1</vertical_alignment>
+  </widget>
+  <widget type="textupdate" version="2.0.0">
+    <name>ig_analog_1</name>
+    <pv_name>$(bl):CG1101:Analog:Torr</pv_name>
+    <x>823</x>
+    <y>388</y>
+    <width>55</width>
+    <height>17</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="11.0">
+      </font>
+    </font>
+    <background_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </background_color>
+    <format>2</format>
+    <horizontal_alignment>1</horizontal_alignment>
+    <vertical_alignment>1</vertical_alignment>
+  </widget>
+  <widget type="textupdate" version="2.0.0">
+    <name>ig_analog_2</name>
+    <pv_name>$(bl):CG1102:Analog:Torr</pv_name>
+    <x>822</x>
+    <y>455</y>
+    <width>55</width>
+    <height>17</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="11.0">
+      </font>
+    </font>
+    <background_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </background_color>
+    <format>2</format>
+    <horizontal_alignment>1</horizontal_alignment>
+    <vertical_alignment>1</vertical_alignment>
+  </widget>
+  <widget type="textupdate" version="2.0.0">
+    <name>ig_analog_3</name>
+    <pv_name>$(bl):CCG118:Analog:Torr</pv_name>
+    <x>373</x>
+    <y>339</y>
+    <width>55</width>
+    <height>17</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="11.0">
+      </font>
+    </font>
+    <background_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </background_color>
+    <format>2</format>
+    <horizontal_alignment>1</horizontal_alignment>
+    <vertical_alignment>1</vertical_alignment>
+  </widget>
+  <widget type="textupdate" version="2.0.0">
+    <name>ig_analog_4</name>
+    <pv_name>$(bl):CG117:Analog:Torr</pv_name>
+    <x>303</x>
+    <y>384</y>
+    <width>55</width>
+    <height>17</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="11.0">
+      </font>
+    </font>
+    <background_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </background_color>
+    <format>2</format>
+    <horizontal_alignment>1</horizontal_alignment>
+    <vertical_alignment>1</vertical_alignment>
+  </widget>
+  <widget type="textupdate" version="2.0.0">
+    <name>ig_analog_5</name>
+    <pv_name>$(bl):CG119:Analog:Torr</pv_name>
+    <x>420</x>
+    <y>582</y>
+    <width>55</width>
+    <height>17</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="11.0">
+      </font>
+    </font>
+    <background_color>
+      <color red="255" green="255" blue="255">
+      </color>
+    </background_color>
+    <format>2</format>
+    <horizontal_alignment>1</horizontal_alignment>
+    <vertical_alignment>1</vertical_alignment>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>service req_6</name>
+    <macros>
+      <req>$(bl):ES1:AutoReq</req>
+    </macros>
+    <file>$(dir_bob)invisible_req.bob</file>
+    <x>57</x>
+    <y>426</y>
+    <width>22</width>
+    <height>22</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_31</name>
+    <x>254</x>
+    <y>674</y>
+    <width>85</width>
+    <height>43</height>
+    <line_width>1</line_width>
+    <line_color>
+      <color red="0" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="204" green="204" blue="204">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_77</name>
+    <text>LL Pump&amp;Vent</text>
+    <x>255</x>
+    <y>679</y>
+    <width>82</width>
+    <height>37</height>
+    <horizontal_alignment>1</horizontal_alignment>
+  </widget>
+  <widget type="action_button" version="3.0.0">
+    <name>menu_4</name>
+    <actions>
+      <action type="write_pv">
+        <pv_name>$(bl):ES1:PumpReq</pv_name>
+        <value>1</value>
+        <description>Pump</description>
+      </action>
+      <action type="write_pv">
+        <pv_name>$(bl):ES1:VentReq</pv_name>
+        <value>1</value>
+        <description>Vent</description>
+      </action>
+    </actions>
+    <text></text>
+    <x>252</x>
+    <y>671</y>
+    <width>82</width>
+    <height>47</height>
+    <transparent>true</transparent>
+    <tooltip>$(actions)</tooltip>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>Reset</name>
+    <macros>
+      <label>Reset</label>
+      <reset_req>$(bl):ES1:ReseReq</reset_req>
+      <reset_required>$(bl):ES1:ResetRequired</reset_required>
+    </macros>
+    <file>$(dir_bob)Reset_Bundle.bob</file>
+    <x>877</x>
+    <y>25</y>
+    <width>100</width>
+    <height>68</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+    <tooltip>$(pv_name)$(pv_value)</tooltip>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>$(s)BL0:VVR101:PassBeam_11</name>
+    <x>365</x>
+    <y>679</y>
+    <width>40</width>
+    <height>8</height>
+    <line_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+    <rules>
+      <rule name="bgColor" prop_id="background_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+      <rule name="lineColor" prop_id="line_color" out_exp="false">
+        <exp bool_exp="pv0==1">
+          <value>
+            <color red="255" green="53" blue="53">
+            </color>
+          </value>
+        </exp>
+        <exp bool_exp="pv0==0">
+          <value>
+            <color red="153" green="153" blue="153">
+            </color>
+          </value>
+        </exp>
+        <pv_name>$(bl):VVR341:PassBeam</pv_name>
+      </rule>
+    </rules>
+  </widget>
+  <widget type="symbol" version="2.0.0">
+    <name>green</name>
+    <pv_name>BL0701:Gripper:OpenCmd</pv_name>
+    <symbols>
+      <symbol>$(dir_img)t_red.png</symbol>
+      <symbol>$(dir_img)t_green.png</symbol>
+    </symbols>
+    <x>349</x>
+    <y>642</y>
+    <width>40</width>
+    <height>50</height>
+    <tooltip>$(pv_name)
+$(pv_value)
+$(actions)</tooltip>
+    <border_alarm_sensitive>false</border_alarm_sensitive>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>label</name>
+    <text>Gripper</text>
+    <x>341</x>
+    <y>694</y>
+    <width>60</width>
+    <font>
+      <font family="Arial" style="REGULAR" size="12.0">
+      </font>
+    </font>
+    <horizontal_alignment>1</horizontal_alignment>
+    <vertical_alignment>1</vertical_alignment>
+  </widget>
+  <widget type="action_button" version="3.0.0">
+    <name>menu</name>
+    <actions>
+      <action type="write_pv">
+        <pv_name>BL0701:Gripper:OpenReq</pv_name>
+        <value>1</value>
+        <description>open</description>
+      </action>
+      <action type="write_pv">
+        <pv_name>BL0701:Gripper:CloseReq</pv_name>
+        <value>1</value>
+        <description>close</description>
+      </action>
+    </actions>
+    <text></text>
+    <x>349</x>
+    <y>642</y>
+    <width>38</width>
+    <height>45</height>
+    <transparent>true</transparent>
+    <tooltip>$(actions)</tooltip>
+  </widget>
+  <widget type="embedded" version="2.0.0">
+    <name>date_time</name>
+    <macros>
+      <eps_run_permit>FE01:SR:RFPermit</eps_run_permit>
+      <label>RF Inhibit</label>
+    </macros>
+    <file>$(dir_bob)date_time.bob</file>
+    <x>611</x>
+    <y>44</y>
+    <width>180</width>
+    <height>35</height>
+    <resize>2</resize>
+    <transparent>true</transparent>
+  </widget>
+  <widget type="rectangle" version="2.0.0">
+    <name>Rectangle_32</name>
+    <x>657</x>
+    <y>512</y>
+    <width>95</width>
+    <height>30</height>
+    <line_width>2</line_width>
+    <line_color>
+      <color red="0" green="0" blue="0">
+      </color>
+    </line_color>
+    <background_color>
+      <color red="153" green="153" blue="153">
+      </color>
+    </background_color>
+  </widget>
+  <widget type="label" version="2.0.0">
+    <name>Label_72</name>
+    <text>LL Turbo Pump</text>
+    <x>664</x>
+    <y>519</y>
+    <width>101</width>
+    <height>16</height>
+    <font>
+      <font family="Liberation Sans" style="REGULAR" size="12.0">
+      </font>
+    </font>
+  </widget>
+</display>
