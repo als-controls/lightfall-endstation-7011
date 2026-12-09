@@ -1,0 +1,90 @@
+{
+  "v1_approach": {
+    "video": "Retrieve from LL pos1.mp4",
+    "t": 10,
+    "gripper": "open",
+    "contact": false
+  },
+  "v1_contact_open": {
+    "video": "Retrieve from LL pos1.mp4",
+    "t": 18,
+    "gripper": "open",
+    "contact": true,
+    "grabber_z": 28.0
+  },
+  "v1_closed": {
+    "video": "Retrieve from LL pos1.mp4",
+    "t": 22,
+    "gripper": "closed",
+    "contact": true,
+    "grabber_z": 28.0
+  },
+  "v1_extracting": {
+    "video": "Retrieve from LL pos1.mp4",
+    "t": 32,
+    "gripper": "closed",
+    "contact": true
+  },
+  "v1_parked": {
+    "video": "Retrieve from LL pos1.mp4",
+    "t": 50,
+    "gripper": "closed",
+    "contact": false
+  },
+  "v2_z146.0": {
+    "video": "Putting into LL pos2.mp4",
+    "t": 9,
+    "ll_z": 146.0
+  },
+  "v2_z145.0": {
+    "video": "Putting into LL pos2.mp4",
+    "t": 13,
+    "ll_z": 145.0
+  },
+  "v2_z144.8": {
+    "video": "Putting into LL pos2.mp4",
+    "t": 17,
+    "ll_z": 144.8
+  },
+  "v2_z144.6": {
+    "video": "Putting into LL pos2.mp4",
+    "t": 21,
+    "ll_z": 144.6
+  },
+  "v2_closed": {
+    "video": "Putting into LL pos2.mp4",
+    "t": 70,
+    "gripper": "closed",
+    "grabber_z": 27.81
+  },
+  "v2_released": {
+    "video": "Putting into LL pos2.mp4",
+    "t": 78,
+    "gripper": "open",
+    "grabber_z": 27.81
+  },
+  "v3_pos2": {
+    "video": "Moving sample from pos2 to pos1.mp4",
+    "t": 5,
+    "ll_z": 144.6,
+    "slot": "pos2"
+  },
+  "v3_pos1": {
+    "video": "Moving sample from pos2 to pos1.mp4",
+    "t": 70,
+    "ll_z": 132.0,
+    "slot": "pos1"
+  },
+  "v3_open": {
+    "video": "Moving sample from pos2 to pos1.mp4",
+    "t": 34,
+    "gripper": "open",
+    "grabber_z": 28.0
+  },
+  "v3_closed": {
+    "video": "Moving sample from pos2 to pos1.mp4",
+    "t": 38,
+    "gripper": "closed",
+    "grabber_z": 28.0
+  }
+}
