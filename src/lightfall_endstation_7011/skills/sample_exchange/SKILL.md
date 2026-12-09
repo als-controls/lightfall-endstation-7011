@@ -31,6 +31,37 @@ with a clear correction is a good run.
 - The chamber leg (gate VVR1104, theta 180°, receptacle) is **disabled** until its
   geometry and camera footage are in. Commission the LL leg.
 
+### What the alignment log says
+
+Source: the "Load lock transfer positions" sheet of the beamline's daily alignment log.
+`exchange_status` returns these as `slot_hints` and `face_exchange_angles`.
+
+- **Encoder frames move.** On 2026-04-08 LL Z and grabber Z were re-zeroed at their
+  lower limits, and every position before that date is in a different frame. If a limit
+  is hit or an axis is re-homed, treat every hint as stale until a slot is found again.
+- **Hints, not setpoints.** Since 2026-04-08:
+  - hole 1: LL Z 128.7–132.5;
+  - hole 2: 144.5–146.6;
+  - hole 3: 157.7–161.0;
+  - hole 4 (other face): about 139.5, from older logs only;
+  - hole 5: never logged.
+
+  Start the search at the hint and align by eye in the slot view.
+- **Faces.** Holes 1–3 point down at `ll_rot` -90 ("had to reset -86 to -90deg for the
+  3 holes down position"). The 2-hole face is 90° around, about 0. Confirm it and teach
+  it before use.
+- **New hardware since 2026-10-20.** The gripper (larger chamfer, opens to 9 mm) and the
+  dock (larger chamfers) were replaced. Grabs since then: 27.8–28.0 mm. Older grabs ran
+  24.5–27.7 mm.
+- **Grabber rotation is per transfer.** It has ranged from -45° to 75°, and the same value
+  is used at the LL and in the chamber. Set it while parked and ask the operator which
+  angle this sample needs.
+- **The grabber can get stuck in the dock.** Logged recoveries: rotate the grabber
+  (to -40° or 45°) and nudge LL Z by about 1 mm (to 131 / 131.5) to unhook it. The
+  interlocks refuse both moves while the grabber is up in the dock. If the grabber is
+  stuck, stop, tell the operator and record it with `exchange_remark`. Recovery is
+  manual for now.
+
 ### Tools
 
 - `exchange_preflight`: the read-only pre-run check. Proposals are refused until it
@@ -91,7 +122,8 @@ deviation is recorded and the operator has said how to proceed.
 
 Align slots in the **slot view**, not the exchange view:
 1. `ll_rot` to the slot-view angle for the target slot's face (≈0° in the recordings),
-   so the slots face the camera.
+   so the slots face the camera. At that angle the other face's pegs point down, so keep
+  the grabber parked.
 2. `ll_z` in small moves until the operator says the slot is centred on the
    grabber axis. Teach `ll_z.slot.<n>` only as a hint, since `ll_z` drifts.
 3. `ll_rot` back to that face's exchange angle (≈-90° in the recordings).
@@ -100,10 +132,10 @@ evidence for whether the rotation is repeatable enough to rely on.
 
 ### Approaching the peg
 
-Above 24 mm the grabber moves in ≤1 mm steps (the interlocks enforce it). After each
+Above 23 mm the grabber moves in ≤1 mm steps (the interlocks enforce it). After each
 step, ask the operator whether the dock lifted or the prongs touched. Stop climbing once
 they report contact and seating. In the recordings seating came at 27.81–28.0 mm, not at
-a fixed height. Extract the same way: ≤1 mm steps until 24 mm, watching for the dock
+a fixed height. Extract the same way: ≤1 mm steps until 23 mm, watching for the dock
 dragging down.
 
 ### Building trust

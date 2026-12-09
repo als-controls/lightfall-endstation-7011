@@ -135,3 +135,9 @@ def test_status_includes_taught_values(io, tmp_path):
     status = run(s.status())
     assert status["taught"] == {"ll_rot.slot_view.face_a": 0.0}
     assert status["positions"]["grabber_z"] == 1.6
+
+
+def test_status_carries_slot_hints(io, tmp_path):
+    status = run(_session(io, ScriptedOperator(), tmp_path).status())
+    assert status["slot_hints"][1]["ll_z"] == 132.0
+    assert status["face_exchange_angles"]["A"] == -90.0

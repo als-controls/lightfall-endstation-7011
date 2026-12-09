@@ -36,7 +36,7 @@ def test_step_size_limit():
 
 
 def test_fast_move_up_to_approach_height_allowed():
-    assert check(AxisMove("grabber_z", 24.0), _state(), CFG).allowed
+    assert check(AxisMove("grabber_z", 23.0), _state(), CFG).allowed
 
 
 @pytest.mark.parametrize("current,target,ok", [
@@ -61,7 +61,7 @@ def test_chamber_entry_needs_gate_open_when_enabled():
     assert check(AxisMove("grabber_z", 29.0), opened, cfg).allowed
 
 
-@pytest.mark.parametrize("z,ok", [(1.6, False), (25.0, False), (27.9, True), (29.0, False)])
+@pytest.mark.parametrize("z,ok", [(1.6, False), (23.0, False), (24.6, True), (27.9, True), (29.0, False)])
 def test_gripper_only_at_grab_height(z, ok):
     assert check(CommandAction("gripper_close"), _state(grabber_z=z), CFG).allowed is ok
 

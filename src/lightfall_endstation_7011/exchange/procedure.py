@@ -47,7 +47,8 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "align_slot", "ll", "Line the slot up with the grabber axis",
         "Correct LL Z, which does not reproduce, from the image instead of the encoder.",
-        ("ll_z in small moves until the slot sits on the taught grabber-axis mark",),
+        ("ll_z to the slot hint, then small moves until the slot sits on the taught "
+         "grabber-axis mark (hints have scattered by up to 4 mm, about a third of the pitch)",),
         "Target slot centred on the grabber-axis mark; Sophie confirms each correction.",
         "Visual servoing against a taught slot template (exchange.vision.alignment); "
         "needs a template per slot taught here, in the slot view.",
@@ -62,7 +63,9 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "approach", "ll", "Raise the grabber to the peg",
         "Bring the prongs around the flange without pushing the dock too far.",
-        ("grabber_z -> 24 mm (fast)", "grabber_z up in ≤1 mm steps to about 28 mm"),
+        ("grabber_rot at the transfer's working angle (set while parked; it is carried "
+         "unchanged to the chamber)",
+         "grabber_z -> 23 mm (fast)", "grabber_z up in ≤1 mm steps to about 28 mm"),
         "Prongs straddle the flange; the dock lifts slightly on contact (about 0.1 mm).",
         "Deflection tracking gives contact and seating (exchange.vision.deflection); "
         "needs the cam-LL deflection ROI and limits agreed here.",
@@ -98,8 +101,11 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     ),
     Step(
         "chamber_transfer", "chamber", "Insert into the chamber receptacle",
-        "Theta to 180°, align the receptacle with Sample Lift/Translate, insert, release, "
-        "retract, close the gate, theta back to 0°.",
+        "Theta to the exchange angle (186-188° in the log, not exactly 180°), Sample Lift "
+        "-1300 µm and Sample Translate ~1800-2000 µm, grabber up to ~529-532 mm, insert, "
+        "release, retract, close the gate, theta back to 0°. Empty-gripper entry trick from "
+        "the log: close the gripper with translate at 2000, open after going up slightly, "
+        "then return translate to 1800.",
         ("disabled until the chamber geometry and cam-chamber footage are in",),
         "To be written once cam-chamber footage exists.",
         "Same pattern as the LL leg, with cam-chamber.",

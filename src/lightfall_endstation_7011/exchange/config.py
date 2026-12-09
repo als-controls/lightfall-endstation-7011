@@ -70,6 +70,36 @@ FLAGS: dict[str, str] = {
 
 
 @dataclass(frozen=True)
+class SlotHint:
+    """Where a slot has been found before: a search start, never a setpoint."""
+
+    hole: int
+    face: str
+    ll_z: float | None  # most recent value in the current encoder frame
+    ll_z_range: tuple[float, float] | None  # spread seen since the 2026-04-08 re-zero
+    source: str
+
+
+# From the "Load lock transfer positions" sheet of the 7.0.1.1 daily alignment log.
+# Frames: LL Z and grabber Z were re-zeroed at their lower limits on 2026-04-08 (LL Z
+# limit -22.7 -> 0, grabber limit +8.46 -> 0); earlier values are in other frames. The
+# gripper and the LL dock were replaced (larger chamfers) on 2026-10-20.
+SLOT_HINTS: dict[int, SlotHint] = {
+    1: SlotHint(1, "A", 132.0, (128.7, 132.5), "19 transfers 2026-04..10; 132.0 on 2026-10-20"),
+    2: SlotHint(2, "A", 144.6, (144.5, 146.6), "4 transfers 2026-05..10; 144.6 on 2026-10-20"),
+    3: SlotHint(3, "A", 158.7, (157.7, 161.0), "5 transfers 2026-04..07"),
+    4: SlotHint(4, "B", 139.5, None, "2024-12/2025-04 only (139.0-140.0), older frame"),
+    5: SlotHint(5, "B", None, None, "never logged"),
+}
+
+# Dock rotation that points each face's pegs down at the grabber. Face A (holes 1-3):
+# -90, "had to reset -86 to -90deg for the 3 holes down position" (2026-10-20). Face B
+# (holes 4-5): 90 deg from face A in older logs (-368 vs -98), so about 0 now; confirm.
+# At 0 face A also faces cam-LL, which is the slot view seen in the recordings.
+FACE_EXCHANGE_ANGLES: dict[str, float] = {"A": -90.0, "B": 0.0}
+
+
+@dataclass(frozen=True)
 class Limits:
     """Geometry and step limits the interlocks enforce."""
 
@@ -77,11 +107,13 @@ class Limits:
     # rotate, theta may turn, and the gate may close. Park reads ~1.60; in the
     # recordings a held pin was clear of the LL by ~3.7 mm.
     grabber_clearance_mm: float = 3.0
-    # Above this the grabber is near the peg: only fine steps.
-    grabber_approach_mm: float = 24.0
+    # Above this the grabber is near the peg: only fine steps. The alignment log has
+    # LL grabs as low as 24.56 mm (a sample sticking out of its screw), so leave margin.
+    grabber_approach_mm: float = 23.0
     grabber_fine_step_mm: float = 1.0
-    # LL engagement happened at 27.8-28.0 in the recordings.
-    gripper_window_mm: tuple[float, float] = (26.0, 28.5)
+    # LL grabs since the 2026-04-08 re-zero: 24.56-28.0 mm (27.8-28.0 after the
+    # 2026-10-20 gripper/dock upgrade).
+    gripper_window_mm: tuple[float, float] = (24.5, 28.5)
     # Highest grabber Z that stays in the LL. Above it the grabber enters the chamber,
     # which stays refused until the chamber leg is configured (geometry unknown).
     grabber_ll_max_mm: float = 28.5
