@@ -101,6 +101,19 @@ def test_move_and_timeout_stops_axis():
     assert stuck.stopped
 
 
+def test_preflight_report():
+    m6 = _Motor(1.6)
+    m6.user_setpoint = type("SP", (), {"write_access": True})()
+    cat = _Catalog(by_prefix={"BL701:acr01:m6": _Info(m6)})
+    report = _io(cat).preflight()
+    assert report["catalog_connected"] is True
+    assert report["axes"]["grabber_z"]["resolved"] is True
+    assert report["axes"]["grabber_z"]["write_access"] is True
+    assert report["axes"]["ll_z"]["resolved"] is False
+    assert report["commands"]["gate_open"]["write_access"] is None
+    assert report["flags"]["ll_vacuum_ok"]["value"] is True
+
+
 def test_command_writes_one():
     signals = {}
     io = _io(_Catalog(), signals)

@@ -33,6 +33,8 @@ with a clear correction is a good run.
 
 ### Tools
 
+- `exchange_preflight`: the read-only pre-run check. Proposals are refused until it
+  passes in this session.
 - `exchange_status`, `exchange_procedure`, `exchange_trust_report`: read-only.
 - `exchange_propose_move` / `exchange_propose_command`: **one** action each. Interlocks
   run first; a refusal comes back with its reasons and never reaches the operator.
@@ -43,6 +45,24 @@ with a clear correction is a good run.
 
 Every action goes through these tools. Leave the generic Lightfall move tools for other
 work: only these tools carry the interlocks, the approval dialog and the journal.
+
+### Pre-run check
+
+Run `exchange_preflight` first, every session, before anything else. It confirms:
+- all five axes (`BL701:acr01:m3`–`m7`) are in the device catalog, with readable
+  positions and soft limits;
+- write access to them and to the EPS request PVs, where reported;
+- the EPS flags read.
+
+- **Blockers:** list them for the operator in plain words, then stop. Nothing can move
+  until they are fixed, so the run ends here. Typical causes: catalog not connected,
+  an axis missing from the catalog, no caproxy lease.
+- **Warnings:** read each to the operator and ask whether to go on. An unreadable
+  VVR1104 status usually means the PV spelling (`:isOpen` vs `:IsOpen`). Write access
+  "not reported" means the first approved move is the real test of the lease.
+- **Pass:** record the operator's go-ahead with `exchange_remark` (step `precheck`).
+
+The check is done when it has passed and the operator has accepted every warning.
 
 ### Each step
 

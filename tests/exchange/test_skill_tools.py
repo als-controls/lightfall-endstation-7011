@@ -48,7 +48,7 @@ def _tools(session):
 
 def test_tool_names():
     assert set(_tools(_Session())) == {
-        "exchange_status", "exchange_procedure", "exchange_propose_move",
+        "exchange_preflight", "exchange_status", "exchange_procedure", "exchange_propose_move",
         "exchange_propose_command", "exchange_teach", "exchange_remark",
         "exchange_trust_report",
     }

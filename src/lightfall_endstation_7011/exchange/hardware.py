@@ -25,6 +25,9 @@ class ExchangeIO(Protocol):
     def command(self, key: str) -> None:
         """Write 1 to the command's request PV."""
 
+    def preflight(self) -> dict[str, Any]:
+        """Read-only connectivity report: see :meth:`CatalogIO.preflight`."""
+
 
 class HardwareError(RuntimeError):
     pass
@@ -119,6 +122,49 @@ class CatalogIO:
         except Exception:  # noqa: BLE001
             return None
 
+    def preflight(self) -> dict[str, Any]:
+        """Check, without writing anything, that the exchanger is reachable.
+
+        Per axis: found in the catalog, position and soft limits readable, setpoint
+        write access (when the client library reports it). Per EPS flag: readable. Per
+        command: request PV write access. ``write_access`` None means "not reported";
+        the first approved action is then the real test.
+        """
+        axes: dict[str, dict[str, Any]] = {}
+        for key, spec in self.config.axes.items():
+            row: dict[str, Any] = {"record": spec.record, "bcs": spec.bcs}
+            try:
+                dev = self.motor(key)
+            except HardwareError as exc:
+                row.update(resolved=False, error=str(exc))
+                axes[key] = row
+                continue
+            row.update(
+                resolved=True,
+                position=_position(dev),
+                soft_limits=_soft_limits(dev),
+                write_access=_write_access(getattr(dev, "user_setpoint", dev)),
+            )
+            axes[key] = row
+        flags = {
+            name: {"pv": pv, "value": self._read_flag(pv)}
+            for name, pv in self.config.flags.items()
+        }
+        commands = {}
+        for key, cmd in self.config.commands.items():
+            try:
+                access = _write_access(self.signal(cmd.pv))
+            except Exception:  # noqa: BLE001
+                access = None
+            commands[key] = {"pv": cmd.pv, "write_access": access}
+        catalog = self._call_main(self._catalog_getter)
+        return {
+            "catalog_connected": bool(getattr(catalog, "is_connected", False)),
+            "axes": axes,
+            "flags": flags,
+            "commands": commands,
+        }
+
     # --- writes -----------------------------------------------------------------------
 
     def move(self, axis: str, target: float, timeout: float) -> float | None:
@@ -170,6 +216,14 @@ def _soft_limits(dev: Any) -> tuple[float, float] | None:
         return (float(lo), float(hi))
     except Exception:  # noqa: BLE001
         return None
+
+
+def _write_access(sig: Any) -> bool | None:
+    try:
+        val = getattr(sig, "write_access")
+    except Exception:  # noqa: BLE001
+        return None
+    return val if isinstance(val, bool) else None
 
 
 def _epics_signal(pv: str) -> Any:

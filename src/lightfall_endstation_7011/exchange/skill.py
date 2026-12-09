@@ -60,6 +60,23 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             return error(f"status failed: {exc}")
 
     @tool(
+        name="exchange_preflight",
+        description=(
+            "Pre-run check, read-only, REQUIRED once per session before any proposal: every "
+            "axis found in the device catalog with readable position and soft limits, write "
+            "access where reported, EPS flags readable (incl. the VVR1104 PV spelling). "
+            "Returns passed, blockers (must be fixed; proposals are refused until then) and "
+            "warnings (tell the operator)."
+        ),
+        input_schema={"type": "object", "properties": {}},
+    )
+    async def exchange_preflight(args: dict) -> dict[str, Any]:
+        try:
+            return result(await get_session().preflight())
+        except Exception as exc:  # noqa: BLE001
+            return error(f"preflight failed: {exc}")
+
+    @tool(
         name="exchange_procedure",
         description=(
             "The load-from-LL procedure as steps: id, purpose, actions, what the cameras "
@@ -195,7 +212,7 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
     async def exchange_trust_report(args: dict) -> dict[str, Any]:
         return result(get_session().report())
 
-    return [exchange_status, exchange_procedure, exchange_propose_move,
+    return [exchange_preflight, exchange_status, exchange_procedure, exchange_propose_move,
             exchange_propose_command, exchange_teach, exchange_remark, exchange_trust_report]
 
 

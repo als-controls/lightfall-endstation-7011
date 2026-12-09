@@ -19,12 +19,29 @@ def io():
     return FakeIO()
 
 
-def _session(io, operator, tmp_path):
-    return CommissioningSession(io, operator, Journal(tmp_path / "j.jsonl"), run_blocking=_direct)
-
-
 def run(coro):
     return asyncio.run(coro)
+
+
+def _session(io, operator, tmp_path, preflight=True):
+    s = CommissioningSession(io, operator, Journal(tmp_path / "j.jsonl"), run_blocking=_direct)
+    if preflight:
+        assert run(s.preflight())["passed"]
+    return s
+
+
+def test_proposals_refused_until_preflight_passes(io, tmp_path):
+    op = ScriptedOperator()
+    s = _session(io, op, tmp_path, preflight=False)
+    out = run(s.propose("align_slot", AxisMove("ll_z", 144.4), "x"))
+    assert out["decision"] == "refused" and "exchange_preflight" in out["violations"][0]
+
+    io.preflight_report["catalog_connected"] = False
+    assert not run(s.preflight())["passed"]
+    out = run(s.propose("align_slot", AxisMove("ll_z", 144.4), "x"))
+    assert "catalog is not connected" in out["violations"][0]
+    assert op.asked == [] and io.moves == []
+    assert [e["kind"] for e in s.journal.entries()] == ["preflight"]
 
 
 def test_approved_move_runs_and_records_operator_verdict(io, tmp_path):

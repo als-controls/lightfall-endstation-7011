@@ -23,6 +23,7 @@ from lightfall_endstation_7011.exchange.interlocks import (
     check,
 )
 from lightfall_endstation_7011.exchange.journal import Journal, trust_report
+from lightfall_endstation_7011.exchange.preflight import PreflightResult, evaluate
 from lightfall_endstation_7011.exchange.procedure import PROCEDURES, get_step
 
 Blocking = Callable[..., Awaitable[Any]]
@@ -45,6 +46,7 @@ class CommissioningSession:
         self._run = run_blocking
         self.procedure = procedure
         self._lock = asyncio.Lock()  # one action at a time
+        self.preflight_result: PreflightResult | None = None
 
     # --- read-only --------------------------------------------------------------------
 
@@ -63,6 +65,14 @@ class CommissioningSession:
             ],
         }
 
+    async def preflight(self) -> dict[str, Any]:
+        """Run the read-only pre-run check; proposals are refused until it passes."""
+        result = evaluate(await self._run(self.io.preflight))
+        self.preflight_result = result
+        self.journal.write("preflight", passed=result.passed, blockers=list(result.blockers),
+                           warnings=list(result.warnings))
+        return result.as_dict()
+
     def procedure_steps(self) -> list[dict]:
         return [s.as_dict() for s in PROCEDURES[self.procedure]]
 
@@ -77,6 +87,14 @@ class CommissioningSession:
 
     async def _propose(self, step: str, action: Action, rationale: str) -> dict[str, Any]:
         record: dict[str, Any] = {"step": step, "action": _describe(action), "rationale": rationale}
+        if self.preflight_result is None or not self.preflight_result.passed:
+            record["decision"] = "refused"
+            record["violations"] = [
+                "the pre-run check has not passed this session; run exchange_preflight"
+                + (": " + "; ".join(self.preflight_result.blockers)
+                   if self.preflight_result else "")
+            ]
+            return record  # not journaled: it says nothing about the step itself
         step_info = get_step(self.procedure, step)
         if step_info is None:
             record["decision"] = "refused"

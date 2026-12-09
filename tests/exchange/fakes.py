@@ -49,6 +49,24 @@ class FakeIO:
     def command(self, key: str) -> None:
         self.commands.append(key)
 
+    preflight_report: dict = field(default_factory=lambda: healthy_preflight())
+
+    def preflight(self) -> dict:
+        return self.preflight_report
+
+
+def healthy_preflight() -> dict:
+    from lightfall_endstation_7011.exchange.config import AXES, COMMANDS, FLAGS
+
+    return {
+        "catalog_connected": True,
+        "axes": {k: {"record": a.record, "resolved": True, "position": 1.0,
+                     "soft_limits": (0.0, 200.0), "write_access": True}
+                 for k, a in AXES.items()},
+        "flags": {k: {"pv": pv, "value": True} for k, pv in FLAGS.items()},
+        "commands": {k: {"pv": c.pv, "write_access": True} for k, c in COMMANDS.items()},
+    }
+
 
 @dataclass
 class ScriptedOperator:
