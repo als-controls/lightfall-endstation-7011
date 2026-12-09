@@ -1,0 +1,120 @@
+import asyncio
+from dataclasses import replace
+
+import pytest
+
+from lightfall_endstation_7011.exchange.commissioning import CommissioningSession
+from lightfall_endstation_7011.exchange.interlocks import AxisMove, CommandAction
+from lightfall_endstation_7011.exchange.journal import Journal
+
+from .fakes import FakeIO, ScriptedOperator
+
+
+async def _direct(fn, *args):
+    return fn(*args)
+
+
+@pytest.fixture
+def io():
+    return FakeIO()
+
+
+def _session(io, operator, tmp_path):
+    return CommissioningSession(io, operator, Journal(tmp_path / "j.jsonl"), run_blocking=_direct)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_approved_move_runs_and_records_operator_verdict(io, tmp_path):
+    op = ScriptedOperator([("approved", ""), ("ok", "dock moved smoothly")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose("align_slot", AxisMove("ll_z", 144.4), "centre slot 2"))
+    assert io.moves == [("ll_z", 144.4)]
+    assert out["decision"] == "approved" and out["outcome"] == "ok" and out["reached"]
+    assert [r.kind for r in op.asked] == ["move", "outcome"]
+    assert "144.600 → 144.400" in op.asked[0].lines[0]
+    entry = s.journal.entries()[-1]
+    assert entry["outcome_feedback"] == "dock moved smoothly"
+
+
+def test_refused_move_never_reaches_operator(io, tmp_path):
+    op = ScriptedOperator()
+    s = _session(io, op, tmp_path)
+    io.state = replace(io.state, positions={**io.state.positions, "grabber_z": 12.0})
+    out = run(s.propose("align_slot", AxisMove("ll_z", 144.0), "x"))
+    assert out["decision"] == "refused" and out["violations"]
+    assert op.asked == [] and io.moves == []
+
+
+def test_rejected_move_is_not_executed(io, tmp_path):
+    op = ScriptedOperator([("rejected", "wrong slot, go to pos1")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose("align_slot", AxisMove("ll_z", 144.0), "x"))
+    assert out["decision"] == "rejected" and out["feedback"] == "wrong slot, go to pos1"
+    assert io.moves == []
+
+
+def test_timeout_is_not_approval(io, tmp_path):
+    op = ScriptedOperator([("timeout", "")])
+    s = _session(io, op, tmp_path)
+    run(s.propose("align_slot", AxisMove("ll_z", 144.0), "x"))
+    assert io.moves == []
+
+
+def test_state_change_during_approval_blocks_execution(io, tmp_path):
+    def raise_grabber(fake):
+        fake.state = replace(fake.state, positions={**fake.state.positions, "grabber_z": 10.0})
+
+    io.on_snapshot = [lambda f: None, raise_grabber]  # before: fine; recheck: grabber up
+    op = ScriptedOperator([("approved", "")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose("align_slot", AxisMove("ll_z", 144.0), "x"))
+    assert "state changed" in out["error"] and io.moves == []
+
+
+def test_hardware_failure_is_reported(io, tmp_path):
+    io.fail_moves = True
+    s = _session(io, ScriptedOperator([("approved", "")]), tmp_path)
+    out = run(s.propose("align_slot", AxisMove("ll_z", 144.0), "x"))
+    assert "following error" in out["error"]
+
+
+def test_missed_target_is_shown_to_operator(io, tmp_path):
+    io.overshoot = 0.3
+    op = ScriptedOperator([("approved", ""), ("not_ok", "stopped short")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose("align_slot", AxisMove("ll_z", 144.0), "x"))
+    assert out["reached"] is False
+    assert any("NOT land" in line for line in op.asked[1].lines)
+
+
+def test_command_flow(io, tmp_path):
+    io.state = replace(io.state, positions={**io.state.positions, "grabber_z": 27.9})
+    op = ScriptedOperator([("approved", ""), ("ok", "collar visible")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose("grip", CommandAction("gripper_close"), "hold the peg"))
+    assert io.commands == ["gripper_close"] and out["outcome"] == "ok"
+
+
+def test_disabled_and_unknown_steps_refused(io, tmp_path):
+    s = _session(io, ScriptedOperator(), tmp_path)
+    assert run(s.propose("open_gate", CommandAction("gate_open"), "x"))["decision"] == "refused"
+    assert run(s.propose("nope", AxisMove("ll_z", 144.0), "x"))["decision"] == "refused"
+
+
+def test_teach_requires_approval(io, tmp_path):
+    op = ScriptedOperator([("approved", ""), ("rejected", "not yet")])
+    s = _session(io, op, tmp_path)
+    run(s.teach("rotate_to_slot_view", "ll_rot.slot_view.face_a", 0.0))
+    run(s.teach("clear_dock", "ll_z.clear", 120.0))
+    assert s.journal.taught() == {"ll_rot.slot_view.face_a": 0.0}
+
+
+def test_status_includes_taught_values(io, tmp_path):
+    s = _session(io, ScriptedOperator([("approved", "")]), tmp_path)
+    run(s.teach("rotate_to_slot_view", "ll_rot.slot_view.face_a", 0.0))
+    status = run(s.status())
+    assert status["taught"] == {"ll_rot.slot_view.face_a": 0.0}
+    assert status["positions"]["grabber_z"] == 1.6

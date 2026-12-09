@@ -1,0 +1,167 @@
+"""Pure interlock rules: may this action run from this machine state?
+
+The rules encode the crash risks we know about and refuse anything they cannot
+evaluate. They are deliberately the *only* gate between a proposal and the approval
+dialog: an action that fails here is never shown to the operator as approvable.
+
+Blocking problems are ``violations``; things the operator should weigh but that do not
+block (an unreadable EPS flag, a soft check) are ``warnings`` shown in the dialog.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from lightfall_endstation_7011.exchange.config import ExchangeConfig
+
+
+@dataclass(frozen=True)
+class MachineState:
+    """A snapshot of what the interlocks need. ``None`` = could not be read."""
+
+    positions: dict[str, float | None]
+    moving: dict[str, bool | None] = field(default_factory=dict)
+    flags: dict[str, bool | None] = field(default_factory=dict)
+    soft_limits: dict[str, tuple[float, float] | None] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class AxisMove:
+    axis: str
+    target: float
+
+
+@dataclass(frozen=True)
+class CommandAction:
+    command: str
+
+
+Action = AxisMove | CommandAction
+
+
+@dataclass(frozen=True)
+class Verdict:
+    violations: tuple[str, ...]
+    warnings: tuple[str, ...]
+
+    @property
+    def allowed(self) -> bool:
+        return not self.violations
+
+
+def check(action: Action, state: MachineState, config: ExchangeConfig) -> Verdict:
+    violations: list[str] = []
+    warnings: list[str] = []
+    lim = config.limits
+
+    grabber_z = state.positions.get("grabber_z")
+    if grabber_z is None:
+        violations.append("grabber Z is unreadable; nothing may move until it reads back")
+        return Verdict(tuple(violations), tuple(warnings))
+
+    busy = [k for k, v in state.moving.items() if v]
+    if busy:
+        violations.append(f"axis still moving: {', '.join(sorted(busy))}")
+    unknown_motion = [k for k, v in state.moving.items() if v is None]
+    if unknown_motion:
+        warnings.append(f"motion state unreadable for: {', '.join(sorted(unknown_motion))}")
+
+    grabber_clear = grabber_z <= lim.grabber_clearance_mm
+
+    if isinstance(action, AxisMove):
+        axis = config.axes.get(action.axis)
+        if axis is None:
+            violations.append(f"unknown axis {action.axis!r}")
+            return Verdict(tuple(violations), tuple(warnings))
+        current = state.positions.get(action.axis)
+        if current is None:
+            violations.append(f"{axis.label} is unreadable")
+            return Verdict(tuple(violations), tuple(warnings))
+        delta = action.target - current
+
+        if abs(delta) > axis.max_step:
+            violations.append(
+                f"{axis.label}: step {delta:+.3f} {axis.units} exceeds the commissioning "
+                f"limit of {axis.max_step} {axis.units}; split it into smaller moves"
+            )
+        limits = state.soft_limits.get(action.axis)
+        if limits is not None:
+            lo, hi = limits
+            if lo < hi and not lo <= action.target <= hi:
+                violations.append(
+                    f"{axis.label}: target {action.target} is outside the motor soft limits "
+                    f"[{lo}, {hi}]; hitting limits is the suspected cause of lost repeatability"
+                )
+        else:
+            warnings.append(f"{axis.label}: soft limits unreadable")
+
+        if action.axis in ("ll_z", "ll_rot") and not grabber_clear:
+            violations.append(
+                f"the dock may only move with the grabber at or below "
+                f"{lim.grabber_clearance_mm} mm (grabber Z is {grabber_z:.3f})"
+            )
+        if action.axis == "theta" and not grabber_clear:
+            violations.append(
+                f"theta may only turn with the grabber at or below "
+                f"{lim.grabber_clearance_mm} mm (grabber Z is {grabber_z:.3f})"
+            )
+        if action.axis == "grabber_z":
+            violations += _grabber_z_rules(current, action.target, state, config)
+        if action.axis == "grabber_rot" and grabber_z > lim.grabber_approach_mm:
+            violations.append(
+                "grabber rotation is refused while the grabber is near or in the LL holder"
+            )
+
+    elif isinstance(action, CommandAction):
+        if action.command not in config.commands:
+            violations.append(f"unknown command {action.command!r}")
+            return Verdict(tuple(violations), tuple(warnings))
+        if action.command in ("gripper_open", "gripper_close"):
+            lo, hi = lim.gripper_window_mm
+            if not lo <= grabber_z <= hi:
+                violations.append(
+                    f"the gripper may only be operated at the grab height "
+                    f"({lo}-{hi} mm); grabber Z is {grabber_z:.3f}"
+                )
+        if action.command == "gate_close":
+            if not grabber_clear:
+                violations.append(
+                    f"the gate may only close with the grabber at or below "
+                    f"{lim.grabber_clearance_mm} mm (grabber Z is {grabber_z:.3f})"
+                )
+            retracted = state.flags.get("transfer_arm_retracted")
+            if retracted is False:
+                violations.append("EPS reports the transfer arm is NOT retracted")
+            elif retracted is None:
+                warnings.append("transfer-arm-retracted flag unreadable")
+        if action.command == "gate_open":
+            vac = state.flags.get("ll_vacuum_ok")
+            if vac is False:
+                violations.append("EPS reports load-lock vacuum is not OK")
+            elif vac is None:
+                warnings.append("load-lock vacuum flag unreadable")
+    else:  # pragma: no cover - typing guard
+        violations.append(f"unsupported action {action!r}")
+
+    return Verdict(tuple(violations), tuple(warnings))
+
+
+def _grabber_z_rules(
+    current: float, target: float, state: MachineState, config: ExchangeConfig
+) -> list[str]:
+    lim = config.limits
+    out: list[str] = []
+    near = max(current, target) > lim.grabber_approach_mm
+    if near and abs(target - current) > lim.grabber_fine_step_mm + 1e-9:
+        out.append(
+            f"above {lim.grabber_approach_mm} mm the grabber moves in steps of at most "
+            f"{lim.grabber_fine_step_mm} mm (requested {target - current:+.3f})"
+        )
+    if target > lim.grabber_ll_max_mm:
+        if not lim.chamber_enabled:
+            out.append(
+                f"grabber Z above {lim.grabber_ll_max_mm} mm enters the chamber; the chamber "
+                "leg is not enabled yet"
+            )
+        elif state.flags.get("gate_open") is not True:
+            out.append("the grabber may only enter the chamber with VVR1104 confirmed open")
+    return out

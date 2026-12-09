@@ -1,0 +1,108 @@
+import pytest
+
+from lightfall_endstation_7011.exchange.config import ExchangeConfig
+from lightfall_endstation_7011.exchange.hardware import CatalogIO, HardwareError
+
+
+class _Sig:
+    def __init__(self, value=0.0, fail=False):
+        self.value, self.fail, self.puts = value, fail, []
+
+    def get(self, timeout=None):
+        if self.fail:
+            raise TimeoutError("not connected")
+        return self.value
+
+    def put(self, v):
+        self.puts.append(v)
+
+
+class _Status:
+    def __init__(self, fail):
+        self.fail = fail
+
+    def wait(self, timeout):
+        if self.fail:
+            raise TimeoutError("took too long")
+
+
+class _Motor:
+    def __init__(self, pos, fail=False):
+        self.position, self.fail, self.stopped = pos, fail, False
+        self.moving = False
+        self.low_limit_travel, self.high_limit_travel = _Sig(0.0), _Sig(200.0)
+
+    def set(self, target):
+        if not self.fail:
+            self.position = target
+        return _Status(self.fail)
+
+    def stop(self):
+        self.stopped = True
+
+
+class _Info:
+    def __init__(self, dev):
+        self.ophyd_device = dev
+
+
+class _Catalog:
+    is_connected = True
+
+    def __init__(self, by_prefix=None, by_name=None):
+        self.by_prefix, self.by_name = by_prefix or {}, by_name or {}
+
+    def get_device_by_prefix(self, p):
+        return self.by_prefix.get(p)
+
+    def get_device_by_name(self, n):
+        return self.by_name.get(n)
+
+
+def _io(catalog, signals=None):
+    signals = signals if signals is not None else {}
+    return CatalogIO(ExchangeConfig(), lambda: catalog,
+                     signal_factory=lambda pv: signals.setdefault(pv, _Sig(1)))
+
+
+def test_motor_resolved_by_record_then_bcs_alias():
+    m3, m6 = _Motor(144.6), _Motor(1.6)
+    cat = _Catalog(by_prefix={"BL701:acr01:m3": _Info(m3)},
+                   by_name={"BCS701:SampleVerticalTranslate": _Info(m6)})
+    io = _io(cat)
+    assert io.motor("ll_z") is m3
+    assert io.motor("grabber_z") is m6
+    with pytest.raises(HardwareError):
+        io.motor("theta")
+
+
+def test_snapshot_marks_missing_axes_unreadable():
+    cat = _Catalog(by_prefix={"BL701:acr01:m6": _Info(_Motor(1.6))})
+    state = _io(cat).snapshot()
+    assert state.positions["grabber_z"] == 1.6
+    assert state.soft_limits["grabber_z"] == (0.0, 200.0)
+    assert state.positions["ll_z"] is None
+    assert state.flags["gate_open"] is True
+
+
+def test_unreadable_flag_is_none():
+    signals = {"BL0701:VVR1104:isOpen": _Sig(fail=True)}
+    state = _io(_Catalog(), signals).snapshot()
+    assert state.flags["gate_open"] is None
+
+
+def test_move_and_timeout_stops_axis():
+    ok, stuck = _Motor(144.6), _Motor(1.6, fail=True)
+    cat = _Catalog(by_prefix={"BL701:acr01:m3": _Info(ok), "BL701:acr01:m6": _Info(stuck)})
+    io = _io(cat)
+    assert io.move("ll_z", 144.0, 5) == 144.0
+    with pytest.raises(HardwareError):
+        io.move("grabber_z", 5.0, 5)
+    assert stuck.stopped
+
+
+def test_command_writes_one():
+    signals = {}
+    io = _io(_Catalog(), signals)
+    io.command("gripper_close")
+    assert signals["BL0701:Gripper:CloseReq"].puts == [1]
