@@ -1,0 +1,103 @@
+---
+name: sample-exchange
+description: "Commission the 7.0.1.1 load-lock sample exchange: one operator-approved move at a time"
+---
+
+## Sample Exchange Commissioning
+
+Use this skill when the operator wants to move a sample with the load-lock (LL)
+exchanger, test or validate the exchange procedure, teach exchange positions, or review
+how far the exchange automation can be trusted.
+
+You are **commissioning** an automated procedure. The operator (usually Sophie) watches
+the cameras and is the ground truth. Each run has two products: a moved sample, and
+**evidence**: a journal of what was proposed, approved, seen and corrected. That evidence
+is what later justifies letting the machine do more on its own. A careful run that ends
+with a clear correction is a good run.
+
+### The mechanism
+
+- Samples sit on peg mounts. The LL holder ("dock") below the chamber holds 5 pegs,
+  pin-up and flange-down, 12 mm apart: 3 on one face, 2 on a face 90° around.
+  `ll_z` slides the dock under the grabber; `ll_rot` turns it.
+- The grabber points up and travels vertically (`grabber_z`; park reads ≈1.6 mm, grab
+  height ≈27.8–28.0 mm). Its prongs straddle the peg flange; `gripper_close` locks it.
+- `ll_z` does **not** reproduce, so slots are found by eye, never by remembered
+  encoder values.
+- The dock is **springy**: it lifts ≈0.1 mm on contact and dips ≈0.2 mm while a pin is
+  pulled out. A lot more than that bends it out of place.
+- The gripper has **no state sensor**. `gripper_open_cmd` only says what was commanded.
+  Whether it actually closed is the operator's (and later the camera's) call.
+- The chamber leg (gate VVR1104, theta 180°, receptacle) is **disabled** until its
+  geometry and camera footage are in. Commission the LL leg.
+
+### Tools
+
+- `exchange_status`, `exchange_procedure`, `exchange_trust_report`: read-only.
+- `exchange_propose_move` / `exchange_propose_command`: **one** action each. Interlocks
+  run first; a refusal comes back with its reasons and never reaches the operator.
+  Otherwise the operator approves or rejects it in a dialog, it runs, it reads back,
+  and the operator answers "As expected" or "Not as expected", with optional feedback.
+- `exchange_teach`: save a value the automation will need (operator confirms).
+- `exchange_remark`: record feedback the operator gives in chat.
+
+Every action goes through these tools. Leave the generic Lightfall move tools for other
+work: only these tools carry the interlocks, the approval dialog and the journal.
+
+### Each step
+
+1. Call `exchange_procedure` once per session and `exchange_trust_report` to see where
+   earlier runs left off. Tell the operator in one or two lines what this run will
+   exercise and what was corrected last time.
+2. Call `exchange_status`. Before the first move, confirm the starting state with the
+   operator (where the sample is, whether the grabber holds anything).
+3. For the current step, propose its next single action with a one-sentence rationale.
+   Say in chat what the operator should watch on which camera.
+4. Read the result before anything else:
+   - **refused**: explain the violation in plain words and propose a compliant
+     alternative (e.g. smaller steps). Interlock limits are never worked around.
+   - **rejected / timeout**: stop, ask what they want instead, record it with
+     `exchange_remark`.
+   - **executed, outcome not_ok** or a readback that missed the target: stop. Ask what
+     they saw, record it, and agree the correction before the next move.
+   - **executed, outcome ok**: continue the step.
+5. When the operator confirms a position worth reusing (a slot-view angle, the clear
+   position, the grabber rotation working angle), save it with `exchange_teach`.
+
+A step is done when its `expect` text has been confirmed by the operator, or when a
+deviation is recorded and the operator has said how to proceed.
+
+### Slot alignment
+
+Align slots in the **slot view**, not the exchange view:
+1. `ll_rot` to the slot-view angle for the target slot's face (≈0° in the recordings),
+   so the slots face the camera.
+2. `ll_z` in small moves until the operator says the slot is centred on the
+   grabber axis. Teach `ll_z.slot.<n>` only as a hint, since `ll_z` drifts.
+3. `ll_rot` back to that face's exchange angle (≈-90° in the recordings).
+Ask the operator to confirm the slot is still centred after rotating back. That check is
+evidence for whether the rotation is repeatable enough to rely on.
+
+### Approaching the peg
+
+Above 24 mm the grabber moves in ≤1 mm steps (the interlocks enforce it). After each
+step, ask the operator whether the dock lifted or the prongs touched. Stop climbing once
+they report contact and seating. In the recordings seating came at 27.81–28.0 mm, not at
+a fixed height. Extract the same way: ≤1 mm steps until 24 mm, watching for the dock
+dragging down.
+
+### Building trust
+
+The operator's remarks are the most valuable output: quote them exactly in
+`exchange_remark` and connect them to the step.
+
+Trust ladder:
+- **Now:** one approval per action.
+- **Next:** one approval per step.
+- **Then:** supervised automatic, stopping on any anomaly.
+- **Finally:** automatic.
+
+`exchange_trust_report` marks a step as a `promotion_candidate` after a streak of
+confirmed clean runs. At the end of a session, summarise per step: runs, corrections,
+open questions, and which steps look ready to move up a rung. Then ask the operator
+whether they agree. Moving a step up is their decision, recorded as a remark.

@@ -6,6 +6,7 @@ Defines all Lightfall plugins provided by this package:
 - Agent plugin for the Blackfly observer skill (discover_blackfly_cameras + workflow prompt)
 - Agent plugin for the reflection-alignment skill (check_beam + fit_lift_halfcut + fit_theta_peak)
 - Agent plugin for the endstation user-support skill (detector-no-signal triage)
+- Agent plugin for sample-exchange commissioning (per-move operator approval)
 """
 
 from lightfall.plugins.manifest import PluginEntry, PluginManifest
@@ -55,6 +56,13 @@ manifest = PluginManifest(
             name="reflection_alignment",
             import_path="lightfall_endstation_7011.alignment.skill:ReflectionAlignmentAgent",
             metadata={"priority": 30},
+        ),
+        # Agent plugin: load-lock sample-exchange commissioning (per-move approval)
+        PluginEntry(
+            type_name="tool",
+            name="sample_exchange",
+            import_path="lightfall_endstation_7011.exchange.skill:SampleExchangeCommissioningAgent",
+            metadata={"priority": 40},
         ),
         # Panel plugin: live XPCS g2 / measurement-progress panel
         PluginEntry(

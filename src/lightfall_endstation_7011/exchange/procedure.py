@@ -1,0 +1,114 @@
+"""The exchange procedure as data, for the commissioning skill.
+
+Each step says what it is for, what to do, what the cameras should show afterwards
+(so Sophie can confirm or correct it), and what it would take to automate it. The
+"automation" note is the point of commissioning: every approved, confirmed run of a
+step is evidence for that note.
+
+Slot alignment (Ron, 2026-12-08): rotate the dock to a view of the slots, align the
+slot visually, then rotate back to the exchange orientation.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+
+@dataclass(frozen=True)
+class Step:
+    id: str
+    leg: str  # "ll" or "chamber"
+    title: str
+    purpose: str
+    actions: tuple[str, ...]
+    expect: str
+    automation: str
+    enabled: bool = True
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+LOAD_FROM_LL: tuple[Step, ...] = (
+    Step(
+        "precheck", "ll", "Check the starting state",
+        "Know where everything is before anything moves.",
+        ("read status: all axes, gripper command, VVR1104, transfer arm, LL vacuum",),
+        "Grabber parked (about 1.6 mm), gripper open, no peg on the grabber.",
+        "Fully automatable: read-only checks with fixed pass conditions.",
+    ),
+    Step(
+        "rotate_to_slot_view", "ll", "Rotate the dock to the slot view",
+        "Show the slots face-on to cam-LL so the target slot can be lined up by eye.",
+        ("ll_rot -> slot-view angle for the target slot's face (≈0° seen in the recordings)",),
+        "cam-LL looks into the slot face; the target slot and its neighbours are visible.",
+        "Needs taught slot-view angles per face; then a single move plus a vision check "
+        "that the face is the expected one.",
+    ),
+    Step(
+        "align_slot", "ll", "Line the slot up with the grabber axis",
+        "Correct LL Z, which does not reproduce, from the image instead of the encoder.",
+        ("ll_z in small moves until the slot sits on the taught grabber-axis mark",),
+        "Target slot centred on the grabber-axis mark; Sophie confirms each correction.",
+        "Visual servoing against a taught slot template (exchange.vision.alignment); "
+        "needs a template per slot taught here, in the slot view.",
+    ),
+    Step(
+        "rotate_to_exchange", "ll", "Rotate back to the exchange orientation",
+        "Point the slot's peg down at the grabber.",
+        ("ll_rot -> exchange angle for this face (≈-90° seen in the recordings)",),
+        "Peg flange hanging below the holder, centred over the grabber.",
+        "Single move; verify rotation returned (alignment template in the exchange view).",
+    ),
+    Step(
+        "approach", "ll", "Raise the grabber to the peg",
+        "Bring the prongs around the flange without pushing the dock too far.",
+        ("grabber_z -> 24 mm (fast)", "grabber_z up in ≤1 mm steps to about 28 mm"),
+        "Prongs straddle the flange; the dock lifts slightly on contact (about 0.1 mm).",
+        "Deflection tracking gives contact and seating (exchange.vision.deflection); "
+        "needs the cam-LL deflection ROI and limits agreed here.",
+    ),
+    Step(
+        "grip", "ll", "Close the gripper",
+        "Hold the peg.",
+        ("gripper_close",),
+        "The collar appears around the grabber (gripper detector reads CLOSED).",
+        "One command plus the gripper detector at grab height.",
+    ),
+    Step(
+        "extract", "ll", "Pull the peg out of the holder",
+        "Withdraw the pin without dragging the dock down too far.",
+        ("grabber_z down in ≤1 mm steps to 24 mm", "grabber_z -> park (about 1.6 mm)"),
+        "The pin slides out; the dock dips while it slides (about 0.2 mm) and recovers.",
+        "Deflection limits stop a stuck pin; peg-on-grabber check at park.",
+    ),
+    Step(
+        "clear_dock", "ll", "Move the dock out of the grabber's path",
+        "Open the way up into the chamber.",
+        ("ll_z -> clear position (to be taught)",),
+        "Nothing above the grabber in cam-LL.",
+        "Single move to a taught position; the image check that the path is empty.",
+    ),
+    Step(
+        "open_gate", "chamber", "Open VVR1104",
+        "Required before the grabber enters the chamber (Ron).",
+        ("gate_open", "confirm VVR1104:isOpen"),
+        "Valve reads open on the EPS screen.",
+        "One command plus the isOpen readback.",
+        enabled=False,
+    ),
+    Step(
+        "chamber_transfer", "chamber", "Insert into the chamber receptacle",
+        "Theta to 180°, align the receptacle with Sample Lift/Translate, insert, release, "
+        "retract, close the gate, theta back to 0°.",
+        ("disabled until the chamber geometry and cam-chamber footage are in",),
+        "To be written once cam-chamber footage exists.",
+        "Same pattern as the LL leg, with cam-chamber.",
+        enabled=False,
+    ),
+)
+
+PROCEDURES: dict[str, tuple[Step, ...]] = {"load_from_ll": LOAD_FROM_LL}
+
+
+def get_step(procedure: str, step_id: str) -> Step | None:
+    return next((s for s in PROCEDURES.get(procedure, ()) if s.id == step_id), None)
