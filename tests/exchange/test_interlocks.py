@@ -110,3 +110,11 @@ def test_grabber_rotation_refused_near_the_peg():
 def test_unknown_axis_and_command():
     assert not check(AxisMove("detector", 1.0), _state(), CFG).allowed
     assert not check(CommandAction("vent"), _state(), CFG).allowed
+
+
+def test_theta_reaches_the_logged_exchange_angle_in_one_move():
+    from lightfall_endstation_7011.exchange.config import CHAMBER_HINTS
+
+    target = CHAMBER_HINTS["theta"]["value"]
+    assert check(AxisMove("theta", target), _state(theta=0.0), CFG).allowed
+    assert check(AxisMove("theta", 0.0), _state(theta=target), CFG).allowed

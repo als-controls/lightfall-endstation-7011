@@ -15,6 +15,7 @@ from typing import Any
 
 from lightfall_endstation_7011.exchange.approval import ApprovalRequest, Approver
 from lightfall_endstation_7011.exchange.config import (
+    CHAMBER_HINTS,
     FACE_EXCHANGE_ANGLES,
     SLOT_HINTS,
     ExchangeConfig,
@@ -66,6 +67,7 @@ class CommissioningSession:
             "taught": self.journal.taught(),
             "slot_hints": {h: asdict(s) for h, s in SLOT_HINTS.items()},
             "face_exchange_angles": FACE_EXCHANGE_ANGLES,
+            "chamber_hints": CHAMBER_HINTS,
             "notes": [
                 "gripper_open_cmd is the COMMANDED state, not a sensor",
                 "grabber park reads about 1.6 mm even when commanded to 0",

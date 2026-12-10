@@ -44,7 +44,7 @@ AXES: dict[str, Axis] = {
         Axis("grabber_z", "Grabber vertical", "BL701:acr01:m6",
              "BCS701:SampleVerticalTranslate", "mm", max_step=30.0, tolerance=0.05),
         Axis("theta", "Sample theta", "BL701:acr01:m7",
-             "BCS701:SampleRotateSteppertheta", "deg", max_step=180.0, tolerance=0.1),
+             "BCS701:SampleRotateSteppertheta", "deg", max_step=190.0, tolerance=0.1),
     )
 }
 
@@ -97,6 +97,16 @@ SLOT_HINTS: dict[int, SlotHint] = {
 # (holes 4-5): 90 deg from face A in older logs (-368 vs -98), so about 0 now; confirm.
 # At 0 face A also faces cam-LL, which is the slot view seen in the recordings.
 FACE_EXCHANGE_ANGLES: dict[str, float] = {"A": -90.0, "B": 0.0}
+
+# Chamber-side exchange pose from the same sheet, transfers since 2026-04-08 (Ron,
+# 2026-12-10: use the log values, so theta is 186-188, not a nominal 180). Search
+# starts for the chamber leg, which stays disabled until it is commissioned.
+CHAMBER_HINTS: dict[str, dict[str, float | tuple[float, float]]] = {
+    "theta": {"value": 188.0, "range": (186.0, 188.0)},  # deg
+    "grabber_z": {"value": 531.0, "range": (529.0, 532.5)},  # mm
+    "sample_lift": {"value": -1300.0, "range": (-1300.0, -1300.0)},  # µm
+    "sample_translate": {"value": 1900.0, "range": (1800.0, 2000.0)},  # µm, typical
+}
 
 
 @dataclass(frozen=True)

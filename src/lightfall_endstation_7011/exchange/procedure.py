@@ -63,8 +63,8 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "approach", "ll", "Raise the grabber to the peg",
         "Bring the prongs around the flange without pushing the dock too far.",
-        ("grabber_rot at the transfer's working angle (set while parked; it is carried "
-         "unchanged to the chamber)",
+        ("grabber_rot to the sample's chamber orientation, chosen by the operator (set "
+         "while parked; it is carried unchanged to the chamber)",
          "grabber_z -> 23 mm (fast)", "grabber_z up in ≤1 mm steps to about 28 mm"),
         "Prongs straddle the flange; the dock lifts slightly on contact (about 0.1 mm).",
         "Deflection tracking gives contact and seating (exchange.vision.deflection); "
@@ -101,8 +101,9 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     ),
     Step(
         "chamber_transfer", "chamber", "Insert into the chamber receptacle",
-        "Theta to the exchange angle (186-188° in the log, not exactly 180°), Sample Lift "
-        "-1300 µm and Sample Translate ~1800-2000 µm, grabber up to ~529-532 mm, insert, "
+        "Theta to the exchange angle (CHAMBER_HINTS: 186-188° from the log, Ron: use the log "
+        "values), Sample Lift -1300 µm and Sample Translate ~1800-2000 µm, grabber up to "
+        "~529-532 mm, insert, "
         "release, retract, close the gate, theta back to 0°. Empty-gripper entry trick from "
         "the log: close the gripper with translate at 2000, open after going up slightly, "
         "then return translate to 1800.",

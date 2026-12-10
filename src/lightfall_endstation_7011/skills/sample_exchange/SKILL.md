@@ -28,7 +28,7 @@ with a clear correction is a good run.
   pulled out. A lot more than that bends it out of place.
 - The gripper has **no state sensor**. `gripper_open_cmd` only says what was commanded.
   Whether it actually closed is the operator's (and later the camera's) call.
-- The chamber leg (gate VVR1104, theta 180°, receptacle) is **disabled** until its
+- The chamber leg (gate VVR1104, theta 186–188°, receptacle) is **disabled** until its
   geometry and camera footage are in. Commission the LL leg.
 
 ### What the alignment log says
@@ -53,9 +53,10 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
 - **New hardware since 2026-10-20.** The gripper (larger chamfer, opens to 9 mm) and the
   dock (larger chamfers) were replaced. Grabs since then: 27.8–28.0 mm. Older grabs ran
   24.5–27.7 mm.
-- **Grabber rotation is per transfer.** It has ranged from -45° to 75°, and the same value
-  is used at the LL and in the chamber. Set it while parked and ask the operator which
-  angle this sample needs.
+- **Grabber rotation sets the sample's orientation in the chamber** (Ron), nothing else
+  in the exchange. It has ranged from -45° to 75°, and it is carried unchanged from the LL
+  to the chamber. Ask the operator what orientation this sample needs, then set it while
+  the grabber is parked, before the approach.
 - **The grabber can get stuck in the dock.** Logged recoveries: rotate the grabber
   (to -40° or 45°) and nudge LL Z by about 1 mm (to 131 / 131.5) to unhook it. The
   interlocks refuse both moves while the grabber is up in the dock. If the grabber is
