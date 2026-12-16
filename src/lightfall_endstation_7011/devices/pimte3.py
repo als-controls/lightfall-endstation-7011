@@ -236,12 +236,13 @@ class PIMTE3(StageOnFirstTrigger, SingleTrigger, DetectorBase):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # Do not assert an image mode on stage. Each plan is responsible
-        # for selecting the camera image mode it needs at its start
-        # (e.g. "Multiple" for step scans, "Continuous" for
-        # continuous_acquire). Dropping the default stage sig keeps staging
-        # from clobbering the mode the plan deliberately set.
+        # Put the camera in "Multiple" image mode on stage, so step/list/grid
+        # scans never trigger a free-running ("Continuous") camera, which
+        # hangs SingleTrigger. Written by name so it maps onto the IOC's own
+        # ImageMode enum. Plans that need another mode (continuous_acquire)
+        # switch it *after* staging; unstage restores the pre-stage mode.
         self.stage_sigs.pop("cam.image_mode", None)
+        self.stage_sigs["cam.image_mode"] = "Multiple"
         # Surface the full-frame summed counts (ROIStat total) as the
         # hinted field so live plots / best-effort callbacks default to it.
         self.roi_stat1.total.kind = Kind.hinted
