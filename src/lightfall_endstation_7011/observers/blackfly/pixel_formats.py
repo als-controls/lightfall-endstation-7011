@@ -21,7 +21,7 @@ _BAYER8_FORMATS = frozenset({
 
 
 def decode(raw: bytes, width: int, height: int, pixel_format: int) -> np.ndarray:
-    """Decode a GVSP payload to a 2D numpy array of shape (height, width).
+    """Decode a GVSP payload to a numpy array: (height, width), or (height, width, 3) for RGB8.
 
     Raises ValueError on unsupported formats or when `raw` is too short.
     """
@@ -32,6 +32,10 @@ def decode(raw: bytes, width: int, height: int, pixel_format: int) -> np.ndarray
         if len(raw) < npx:
             raise ValueError(f"truncated Mono8/Bayer8 payload: {len(raw)}B for {npx} pixels")
         return np.frombuffer(raw, dtype=np.uint8, count=npx).reshape(height, width)
+    if pixel_format == registers.PIXEL_FORMAT_RGB8:
+        if len(raw) < npx * 3:
+            raise ValueError(f"truncated RGB8 payload: {len(raw)}B for {npx} pixels")
+        return np.frombuffer(raw, dtype=np.uint8, count=npx * 3).reshape(height, width, 3)
     if pixel_format == registers.PIXEL_FORMAT_MONO16:
         # FLIR Blackfly S ships Mono16 little-endian on the wire per Teledyne docs.
         # Revisit if a live capture shows otherwise.

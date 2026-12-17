@@ -60,6 +60,7 @@ PIXEL_FORMAT_BAYER_GR8: Final[int] = 0x01080008
 PIXEL_FORMAT_BAYER_RG8: Final[int] = 0x01080009
 PIXEL_FORMAT_BAYER_GB8: Final[int] = 0x0108000A
 PIXEL_FORMAT_BAYER_BG8: Final[int] = 0x0108000B
+PIXEL_FORMAT_RGB8: Final[int] = 0x02180014  # RGB8Packed (e.g. Blackfly PGE color models)
 
 # --- AcquisitionMode enum values ---
 ACQUISITION_MODE_CONTINUOUS: Final[int] = 0

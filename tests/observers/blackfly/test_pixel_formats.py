@@ -80,3 +80,16 @@ def test_decode_rejects_non_positive_dimensions(width, height):
     with pytest.raises(ValueError, match="invalid dimensions"):
         pixel_formats.decode(b"\x00" * 16, width=width, height=height,
                              pixel_format=registers.PIXEL_FORMAT_MONO8)
+
+
+def test_decode_rgb8_is_height_width_3():
+    """RGB8Packed (Blackfly PGE color models): R,G,B bytes per pixel, row-major."""
+    raw = bytes(range(2 * 3 * 3))  # 2 rows x 3 cols x RGB
+    img = pixel_formats.decode(raw, width=3, height=2, pixel_format=registers.PIXEL_FORMAT_RGB8)
+    assert img.shape == (2, 3, 3) and img.dtype == np.uint8
+    assert tuple(img[0, 1]) == (3, 4, 5) and tuple(img[1, 0]) == (9, 10, 11)
+
+
+def test_decode_truncated_rgb8_raises():
+    with pytest.raises(ValueError, match="truncated RGB8"):
+        pixel_formats.decode(b"\x00" * 17, width=3, height=2, pixel_format=registers.PIXEL_FORMAT_RGB8)
