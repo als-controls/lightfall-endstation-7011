@@ -121,8 +121,74 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     ),
 )
 
-PROCEDURES: dict[str, tuple[Step, ...]] = {"load_from_ll": LOAD_FROM_LL}
+# Putting a peg held on the parked grabber back into a dock hole: the LL leg of
+# load_from_ll in reverse, first run planned for 2026-12-17 (hole 1, face A). Every
+# step names the camera reading (exchange_observe / the queue guard) that guides it.
+RETURN_TO_LL: tuple[Step, ...] = (
+    Step(
+        "ret_precheck", "ll", "Check the starting state",
+        "Peg on the parked grabber, gripper commanded closed, dock clear.",
+        ("read status", "exchange_observe: gripper not visible at park; dock not over axis"),
+        "Grabber parked (lower stop, ~4.0 mm) holding the peg; dock out of the way.",
+        "Read-only checks with fixed pass conditions.",
+    ),
+    Step(
+        "ret_dock_to_hole", "ll", "Bring the dock back over the grabber",
+        "Put the target hole above the peg with the grabber parked.",
+        ("ll_z from the clear position toward the hole (hole 1: 120.5 on 2026-12-17), "
+         "≤15 mm moves; ll_rot stays at the face's exchange angle (face A -268.06)",
+         "exchange_observe set_baseline=true once there (grabber parked): the deflection "
+         "reference for this pose"),
+        "Dock over the axis; the pin tip ~5.8 mm below the dock underside.",
+        "Taught moves plus the dock-over-axis check; the baseline is automatic.",
+    ),
+    Step(
+        "ret_align", "ll", "Line the hole up with the pin",
+        "LL Z does not reproduce: correct it from the image, not the encoder.",
+        ("exchange_observe: align[<template>].correction_mm, trusted",
+         "ll_z by the correction until |correction| < 0.02 mm (re-observe after each)"),
+        "Hole template offset within 0.02 mm; the operator agrees the pin is under the hole.",
+        "Fully camera-guided once templates exist per hole: the template is taught while "
+        "that hole's pin is engaged on the grabber (aligned by definition).",
+    ),
+    Step(
+        "ret_insert", "ll", "Push the pin into the hole",
+        "Seat the peg without bending the dock.",
+        ("grabber_z up to ~8.5 mm (pin tip still below the dock)",
+         "then ≤2 mm steps (smaller near the end) as a guarded queue: "
+         "max_deflection_mm, max_deflection_step_mm; watch peg.pin_out_mm fall to 0"),
+        "The pin slides in (dock lifts slightly while it does); the flange ends against the "
+        "washer stack (pin_out_mm ≈ 0).",
+        "Guarded queue: deflection limits stop a jam; pin_out_mm gives progress and seating.",
+    ),
+    Step(
+        "ret_release", "ll", "Open the gripper",
+        "Leave the peg in the dock.",
+        ("gripper_open (EPS; from bl701scatter until tsuru has write access)",
+         "exchange_observe: gripper state open"),
+        "Prongs move out ~0.5 mm (camera: prong x back to the open position).",
+        "One command plus the camera's prong-position gripper state.",
+    ),
+    Step(
+        "ret_retract", "ll", "Lower the empty grabber to park",
+        "Withdraw without pulling the peg back out.",
+        ("grabber_z down in ≤2 mm steps until ~23 mm (guard: pin_out_mm stays 0, dock "
+         "returns to its baseline)", "then grabber_z -> park (the lower stop)"),
+        "The peg stays in the dock; the dock settles back to its baseline.",
+        "Guarded queue; the peg-stayed check is pin_out_mm and the flange rim.",
+    ),
+)
+
+PROCEDURES: dict[str, tuple[Step, ...]] = {
+    "load_from_ll": LOAD_FROM_LL,
+    "return_to_ll": RETURN_TO_LL,
+}
 
 
 def get_step(procedure: str, step_id: str) -> Step | None:
-    return next((s for s in PROCEDURES.get(procedure, ()) if s.id == step_id), None)
+    """Find a step in ``procedure``, or in any procedure (step ids are unique)."""
+    found = next((s for s in PROCEDURES.get(procedure, ()) if s.id == step_id), None)
+    if found is None:
+        found = next((s for steps in PROCEDURES.values() for s in steps if s.id == step_id),
+                     None)
+    return found

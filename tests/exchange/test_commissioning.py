@@ -3,7 +3,11 @@ from dataclasses import replace
 
 import pytest
 
-from lightfall_endstation_7011.exchange.commissioning import CommissioningSession
+from lightfall_endstation_7011.exchange.commissioning import (
+    MAX_SEQUENCE,
+    CommissioningSession,
+    SequenceItem,
+)
 from lightfall_endstation_7011.exchange.interlocks import AxisMove, CommandAction
 from lightfall_endstation_7011.exchange.journal import Journal
 
@@ -188,3 +192,75 @@ def test_status_carries_slot_hints(io, tmp_path):
     status = run(_session(io, ScriptedOperator(), tmp_path).status())
     assert status["slot_hints"][1]["ll_z"] == 132.0
     assert status["face_exchange_angles"]["A"] == -270.0
+
+
+def _seq(*targets, step="align_slot", axis="ll_z"):
+    return [SequenceItem(step, AxisMove(axis, t), f"to {t}") for t in targets]
+
+
+def test_sequence_runs_every_action_with_its_own_dialogs(io, tmp_path):
+    op = ScriptedOperator([("approved", ""), ("ok", "")] * 3)
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_seq(144.0, 143.0, 142.0)))
+    assert io.moves == [("ll_z", 144.0), ("ll_z", 143.0), ("ll_z", 142.0)]
+    assert out["completed"] == 3 and out["stop_reason"] is None and out["stopped_at"] is None
+    assert [r.kind for r in op.asked] == ["move", "outcome"] * 3
+    assert op.asked[0].title.startswith("[1/3] ") and op.asked[5].title.startswith("[3/3] ")
+    assert s.journal.entries()[-1]["kind"] == "sequence"
+
+
+@pytest.mark.parametrize("answers,reason", [
+    ([("approved", ""), ("ok", ""), ("rejected", "no")], "operator decision: rejected"),
+    ([("approved", ""), ("ok", ""), ("timeout", "")], "operator decision: timeout"),
+    ([("approved", ""), ("ok", ""), ("approved", ""), ("not_ok", "dock lifted")],
+     "operator outcome: not_ok"),
+])
+def test_sequence_stops_at_first_unclean_action(io, tmp_path, answers, reason):
+    op = ScriptedOperator(list(answers))
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_seq(144.0, 143.0, 142.0)))
+    assert out["stop_reason"] == reason and out["stopped_at"] == 2
+    assert out["completed"] == 1 and len(out["results"]) == 2
+    assert ("ll_z", 142.0) not in io.moves
+
+
+def test_sequence_stops_on_interlock_refusal_without_asking(io, tmp_path):
+    op = ScriptedOperator([("approved", ""), ("ok", "")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_seq(144.0, 100.0, 99.0)))  # 2nd step is 44 mm > 15
+    assert out["stopped_at"] == 2 and out["stop_reason"].startswith("refused by the interlocks")
+    assert len(op.asked) == 2 and io.moves == [("ll_z", 144.0)]
+
+
+def test_sequence_stops_on_missed_target_and_on_hardware_error(io, tmp_path):
+    io.overshoot = 0.3
+    s = _session(io, ScriptedOperator([("approved", ""), ("ok", "")]), tmp_path)
+    out = run(s.propose_sequence(_seq(144.0, 143.0)))
+    assert out["stop_reason"] == "readback missed the target" and out["stopped_at"] == 1
+
+    io.overshoot, io.fail_moves = 0.0, True
+    s = _session(io, ScriptedOperator([("approved", "")]), tmp_path)
+    out = run(s.propose_sequence(_seq(144.0, 143.0)))
+    assert out["stop_reason"].startswith("hardware error")
+
+
+def test_sequence_guard_can_stop_the_queue(io, tmp_path):
+    op = ScriptedOperator([("approved", ""), ("ok", "")] * 3)
+    s = _session(io, op, tmp_path)
+    seen = []
+
+    async def guard(record):
+        seen.append(record["action"]["target"])
+        return "dock deflection 0.4 mm" if len(seen) == 2 else None
+
+    out = run(s.propose_sequence(_seq(144.0, 143.0, 142.0), guard=guard))
+    assert out["stop_reason"] == "guard: dock deflection 0.4 mm" and out["stopped_at"] == 2
+    assert seen == [144.0, 143.0] and len(io.moves) == 2
+
+
+def test_sequence_size_limits(io, tmp_path):
+    s = _session(io, ScriptedOperator(), tmp_path)
+    with pytest.raises(ValueError):
+        run(s.propose_sequence([]))
+    with pytest.raises(ValueError):
+        run(s.propose_sequence(_seq(*[144.0] * (MAX_SEQUENCE + 1))))

@@ -79,10 +79,25 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
 - `exchange_preflight`: the read-only pre-run check. Proposals are refused until it
   passes in this session.
 - `exchange_status`, `exchange_procedure`, `exchange_trust_report`: read-only.
+  `exchange_procedure` takes `procedure`: `load_from_ll` (default) or `return_to_ll`
+  (put a held peg back into the dock); proposals accept step ids from either.
 - `exchange_propose_move` / `exchange_propose_command`: **one** action each. Interlocks
   run first; a refusal comes back with its reasons and never reaches the operator.
   Otherwise the operator approves or rejects it in a dialog, it runs, it reads back,
   and the operator answers "As expected" or "Not as expected", with optional feedback.
+  After it runs, the camera observes and the result is in `vision` (and on a
+  "Camera: ..." line in the outcome dialog).
+- `exchange_propose_sequence`: a queue of up to 20 actions, each with its own dialogs,
+  returning only when all are done or at the first refusal, rejection, timeout, error,
+  missed target or not-as-expected. An optional camera `guard` also stops it:
+  `max_deflection_mm` (default 0.35), `max_deflection_step_mm` (0.08: new contact or a
+  snag), `max_grabber_error_mm` (0.4), and `stop_when` goals (`seated`, `released`,
+  `gripper_open`, `gripper_closed`, `dock_clear`) that end it as *reached*. Use queues
+  for runs of small, similar steps (approach, extraction, insertion), not to skip
+  thinking: read every result before the next queue.
+- `exchange_observe`: grab a Load Lock Cam frame and measure (see Camera guidance).
+  `set_baseline` teaches the dock rest position (grabber parked); `teach_template`
+  saves a hole alignment template. No motion.
 - `exchange_teach`: save a value the automation will need (operator confirms).
 - `exchange_remark`: record feedback the operator gives in chat.
 
@@ -148,7 +163,9 @@ evidence for whether the rotation is repeatable enough to rely on.
 
 Above 23 mm the grabber moves in ≤2 mm steps (the interlocks enforce it; raised from
 1 mm on 2026-12-17). Use smaller steps (0.2–0.5 mm) in the last 2 mm before the expected
-seat. After each step, ask the operator whether the dock lifted or the prongs touched.
+seat. Take the dock baseline with the grabber parked first, then run the climb as a
+guarded queue with `stop_when: ["seated"]`; a `max_deflection_step_mm` trip before the
+rim starts shrinking is the collision signature. After each step, ask the operator whether the dock lifted or the prongs touched.
 Stop climbing once they report contact and seating. Seating is not at a fixed height:
 27.81–28.0 mm in the old recordings, 30.35 mm on 2026-12-17 (grabber frame ≈2.4 mm
 higher today).
@@ -158,6 +175,42 @@ the first ≈1 mm only took up grip slack (no dip, peg did not move), then the d
 0.14–0.26 mm while ≈21 mm of pin slid out; the pin cleared the dock between 10.1 and
 9.15 mm. Keep stepping until the camera shows a gap between the pin tip and the dock,
 **not** to a fixed height (the old "24 mm" end point is far too high), then go to park.
+
+### Camera guidance
+
+Measurements on cam-LL (deskewed, 2026-12-17 pose; `vision/llcam.py`), each with what
+it was calibrated on. Trust them in that order, and say which one a decision rests on.
+
+- **Dock deflection** (underside edge vs a parked baseline): noise ≈0.005 mm. Normal
+  values on 2026-12-17: +0.11 with the grabber post pressing the peg, +0.25 at the grip,
+  down to −0.14 while pulling. The wrong-angle collision was +0.15 *in one step*. Only
+  valid against a baseline taken **with the grabber parked at the same LL Z and LL rot**
+  (`exchange_observe set_baseline=true`); without one the observation warns and the
+  guard has no deflection to check.
+- **Gripper state** (left prong x): open 1055.6–1057.2, closed 1064.8–1068.7 over 44
+  frames. Only where the grabber is in view (grabber Z ≳ 14.8 mm). This is the camera
+  answer to "did the gripper close"; still ask the operator until it has a track record.
+- **Grabber height from the image** (prong top): ±0.25 mm (0.08 rms) from ~15 mm up;
+  absent near the seat, where the prong top hides in the flange stack.
+- **Pin out / released** (lit pin and flange rim on the pin axis): `pin_out_mm` tracks
+  extraction coarsely (reads low below ~19 mm); `released` with `tip_gap_mm` matched the
+  operator exactly (not at 10.10, released at 9.15).
+- **Seating** (`peg.rim_px`, the visible flange rim): 15 px with the prongs below the
+  flange, 6 at the one operator-confirmed seat. **Provisional, n=1**: stop on it and ask
+  the operator; it is not a reason to close the gripper on its own yet.
+- **Hole alignment** (`align[<key>]`, dock profile vs a template): repeats to 0.003 mm
+  at the same LL Z; `trusted` is false beyond a few mm. Teach a template for a hole
+  while its pin is engaged on the grabber (aligned by definition). `face_a.hole1` was
+  seeded from the 2026-12-17 extraction frames.
+- **Dock clear** (`dock.over_axis`): reliable; it says nothing about the arm's path
+  higher up (use the taught `ll_z.clear`).
+- **Camera check**: every observation compares a fixed chamber region with the baseline;
+  `camera_ok: false` means the camera or exposure changed and the numbers are void.
+
+Shadow mode: report the camera's reading next to every outcome. When it disagrees with
+the operator, record both with `exchange_remark`; those disagreements are what the
+thresholds are re-tuned on. Every observation's frame and numbers are saved under
+`~/.lightfall/exchange/vision/` and grow the dataset.
 
 ### Building trust
 

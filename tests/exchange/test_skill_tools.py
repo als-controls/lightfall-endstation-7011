@@ -23,6 +23,10 @@ class _Session:
         self.calls.append((step, action, rationale))
         return {"decision": "approved"}
 
+    async def propose_sequence(self, items, guard=None):
+        self.calls.append(("sequence", items))
+        return {"total": len(items), "completed": len(items), "results": []}
+
     async def teach(self, step, key, value, note):
         self.calls.append(("teach", key, value))
         return {"key": key, "value": value}
@@ -49,8 +53,8 @@ def _tools(session):
 def test_tool_names():
     assert set(_tools(_Session())) == {
         "exchange_preflight", "exchange_status", "exchange_procedure", "exchange_propose_move",
-        "exchange_propose_command", "exchange_teach", "exchange_remark",
-        "exchange_trust_report",
+        "exchange_propose_sequence", "exchange_propose_command", "exchange_observe",
+        "exchange_teach", "exchange_remark", "exchange_trust_report",
     }
 
 
@@ -83,3 +87,57 @@ def test_plugin_metadata_and_skill_file():
     skill = (plugin.get_skill_dir() / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith("---\nname: sample-exchange")
     assert json.dumps(plugin.description)
+
+
+def test_sequence_parses_moves_and_commands_with_default_step():
+    s = _Session()
+    out = asyncio.run(_tools(s)["exchange_propose_sequence"].handler({
+        "step": "approach",
+        "actions": [
+            {"axis": "grabber_z", "target": 25.0, "rationale": "up"},
+            {"axis": "grabber_z", "target": 27.0, "rationale": "up", "step": "approach"},
+            {"command": "gripper_close", "rationale": "grab", "step": "grip"},
+        ],
+    }))
+    assert not out["is_error"]
+    kind, items = s.calls[0]
+    assert kind == "sequence"
+    assert [i.step for i in items] == ["approach", "approach", "grip"]
+    assert items[0].action == AxisMove("grabber_z", 25.0)
+    assert items[2].action == CommandAction("gripper_close")
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("actions", [
+    [{"axis": "grabber_z", "target": 1.0, "rationale": "no step anywhere"}],
+    [{"axis": "grabber_z", "rationale": "x", "step": "a"}],
+    [{"axis": "grabber_z", "target": 1.0, "command": "gate_open", "rationale": "x", "step": "a"}],
+    [{"command": "explode", "rationale": "x", "step": "a"}],
+    [{"axis": "warp", "target": 1.0, "rationale": "x", "step": "a"}],
+])
+def test_bad_sequences_are_errors_and_never_reach_the_session(actions):
+    s = _Session()
+    out = asyncio.run(_tools(s)["exchange_propose_sequence"].handler({"actions": actions}))
+    assert out["is_error"] and s.calls == []
+
+
+def test_procedure_tool_lists_either_procedure():
+    tools = _tools(_Session())
+    out = asyncio.run(tools["exchange_procedure"].handler({"procedure": "return_to_ll"}))
+    assert not out["is_error"]
+    data = out["data"]
+    assert data["procedure"] == "return_to_ll" and "load_from_ll" in data["available"]
+    assert [s["id"] for s in data["steps"]][:2] == ["ret_precheck", "ret_dock_to_hole"]
+    bad = asyncio.run(tools["exchange_procedure"].handler({"procedure": "nope"}))
+    assert bad["is_error"]
+
+
+def test_step_ids_resolve_across_procedures_and_are_unique():
+    from lightfall_endstation_7011.exchange.procedure import PROCEDURES, get_step
+
+    ids = [s.id for steps in PROCEDURES.values() for s in steps]
+    assert len(ids) == len(set(ids))
+    assert get_step("load_from_ll", "ret_insert").title == "Push the pin into the hole"
+    assert get_step("load_from_ll", "nope") is None

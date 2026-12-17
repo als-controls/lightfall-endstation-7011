@@ -14,9 +14,12 @@ from typing import Any
 from lightfall.plugins.tool_plugin import ToolPlugin
 from lightfall.utils.logging import logger
 
+from lightfall_endstation_7011.exchange.commissioning import SequenceItem
 from lightfall_endstation_7011.exchange.config import ExchangeConfig
 from lightfall_endstation_7011.exchange.interlocks import AxisMove, CommandAction
 from lightfall_endstation_7011.exchange.journal import Journal
+from lightfall_endstation_7011.exchange.procedure import PROCEDURES
+from lightfall_endstation_7011.exchange.vision_service import GuardSpec, QueueGuard
 
 JOURNAL_ENV = "LIGHTFALL_EXCHANGE_DIR"
 
@@ -35,9 +38,15 @@ def _default_session():
     from lightfall_endstation_7011.exchange.commissioning import CommissioningSession
     from lightfall_endstation_7011.exchange.hardware import CatalogIO
 
+    from lightfall_endstation_7011.exchange.vision.bcs_camera import BcsVideoClient
+    from lightfall_endstation_7011.exchange.vision_service import VisionService
+
     config = ExchangeConfig()
     io = CatalogIO(config, DeviceCatalog.get_instance, call_main=run_on_main_thread)
-    return CommissioningSession(io, DialogApprover(), Journal(journal_path()), config)
+    vision = VisionService(BcsVideoClient(), journal_path().parent / "vision",
+                           clearance_mm=config.limits.grabber_clearance_mm)
+    return CommissioningSession(io, DialogApprover(), Journal(journal_path()), config,
+                                vision=vision)
 
 
 def build_tools(tool, get_session, result, error) -> list[Any]:
@@ -79,15 +88,22 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
     @tool(
         name="exchange_procedure",
         description=(
-            "The load-from-LL procedure as steps: id, purpose, actions, what the cameras "
-            "should show (expect), and what automating the step would take. Steps with "
-            "enabled=false (the chamber leg) must not be attempted yet."
+            "An exchange procedure as steps (load_from_ll, or return_to_ll to put a peg "
+            "back into the dock): id, purpose, actions, what the cameras should show "
+            "(expect), and what automating the step would take. Steps with enabled=false "
+            "(the chamber leg) must not be attempted yet. Proposals may use step ids from "
+            "either procedure."
         ),
-        input_schema={"type": "object", "properties": {}},
+        input_schema={"type": "object", "properties": {
+            "procedure": {"type": "string", "enum": list(PROCEDURES),
+                          "description": "default: load_from_ll"}}},
     )
     async def exchange_procedure(args: dict) -> dict[str, Any]:
-        return result({"procedure": get_session().procedure,
-                       "steps": get_session().procedure_steps()})
+        name = args.get("procedure") or get_session().procedure
+        if name not in PROCEDURES:
+            return error(f"unknown procedure {name!r}; known: {sorted(PROCEDURES)}")
+        return result({"procedure": name, "available": sorted(PROCEDURES),
+                       "steps": [s.as_dict() for s in PROCEDURES[name]]})
 
     @tool(
         name="exchange_propose_move",
@@ -120,6 +136,78 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             return error(f"proposal failed: {exc}")
 
     @tool(
+        name="exchange_propose_sequence",
+        description=(
+            "Queue several actions (moves and/or EPS commands) that run one after another, "
+            "each through the same flow as exchange_propose_move: interlocks on fresh "
+            "readings, an approval dialog, execution, readback and the operator's "
+            "as-expected verdict. Returns only when every action has completed cleanly or "
+            "the queue stops at the first one that is refused, rejected, times out, fails, "
+            "misses its target or is marked not as expected, or when the optional camera "
+            "`guard` trips (deflection limits, grabber mismatch, or a stop_when condition "
+            "such as seated/released reached). Read the per-action results before proposing "
+            "more. At most 20 actions."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "step": {"type": "string",
+                         "description": "default procedure step id for every action"},
+                "actions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "step": {"type": "string",
+                                     "description": "overrides the default step"},
+                            "axis": {"type": "string", "enum": list(AXIS_KEYS)},
+                            "target": {"type": "number"},
+                            "command": {"type": "string", "enum": list(COMMAND_KEYS)},
+                            "rationale": {"type": "string"},
+                        },
+                        "required": ["rationale"],
+                    },
+                },
+                "guard": {
+                    "type": "object",
+                    "description": (
+                        "Optional camera guard, checked on the observation after each "
+                        "action; the queue stops when it trips. Needs a dock baseline for "
+                        "the current pose for the deflection limits."
+                    ),
+                    "properties": {
+                        "max_deflection_mm": {"type": ["number", "null"],
+                                              "description": "default 0.35"},
+                        "max_deflection_step_mm": {"type": ["number", "null"],
+                                                   "description": "default 0.08"},
+                        "max_grabber_error_mm": {"type": ["number", "null"],
+                                                 "description": "default 0.4"},
+                        "stop_when": {"type": "array", "items": {
+                            "type": "string",
+                            "enum": ["seated", "released", "gripper_open",
+                                     "gripper_closed", "dock_clear"]}},
+                        "require_camera": {"type": "boolean", "description": "default true"},
+                    },
+                },
+            },
+            "required": ["actions"],
+        },
+    )
+    async def exchange_propose_sequence(args: dict) -> dict[str, Any]:
+        try:
+            items = parse_sequence(args)
+            session = get_session()
+            guard = make_guard(session, args)
+        except (KeyError, TypeError, ValueError) as exc:
+            return error(f"bad sequence: {exc}")
+        try:
+            return result(await session.propose_sequence(items, guard=guard))
+        except Exception as exc:  # noqa: BLE001
+            return error(f"sequence failed: {exc}")
+
+    @tool(
         name="exchange_propose_command",
         description=(
             "Propose ONE EPS command: gripper_open, gripper_close, gate_open, gate_close. "
@@ -144,6 +232,36 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
                 str(args["step"]), action, str(args.get("rationale", ""))))
         except Exception as exc:  # noqa: BLE001
             return error(f"proposal failed: {exc}")
+
+    @tool(
+        name="exchange_observe",
+        description=(
+            "Grab a Load Lock Cam frame and measure: dock underside and deflection (against "
+            "the parked baseline for this LL Z / LL rot), whether the dock is over the "
+            "grabber axis, gripper open/closed from the prong position, grabber height from "
+            "the image, flange rim (seating), pin out / released, and alignment offsets "
+            "against taught hole templates. Frame and result are saved to the dataset. "
+            "set_baseline: teach the dock rest position (grabber must be parked). "
+            "teach_template: save the dock profile as the alignment template for a hole "
+            "(e.g. 'face_a.hole1'), best while that hole's pin is engaged on the grabber. "
+            "No hardware moves."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "label": {"type": "string", "description": "short tag for the saved frame"},
+                "set_baseline": {"type": "boolean"},
+                "teach_template": {"type": "string"},
+            },
+        },
+    )
+    async def exchange_observe(args: dict) -> dict[str, Any]:
+        try:
+            return result(await get_session().observe(
+                str(args.get("label") or "observe"), bool(args.get("set_baseline")),
+                args.get("teach_template") or None))
+        except Exception as exc:  # noqa: BLE001
+            return error(f"observe failed: {exc}")
 
     @tool(
         name="exchange_teach",
@@ -213,7 +331,45 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
         return result(get_session().report())
 
     return [exchange_preflight, exchange_status, exchange_procedure, exchange_propose_move,
-            exchange_propose_command, exchange_teach, exchange_remark, exchange_trust_report]
+            exchange_propose_sequence, exchange_propose_command, exchange_observe,
+            exchange_teach, exchange_remark, exchange_trust_report]
+
+
+AXIS_KEYS = ("ll_z", "ll_rot", "grabber_rot", "grabber_z", "theta")
+COMMAND_KEYS = ("gripper_open", "gripper_close", "gate_open", "gate_close")
+
+
+def parse_sequence(args: dict) -> list[SequenceItem]:
+    """Turn the tool's ``actions`` list into queue items; reject anything ambiguous."""
+    default_step = args.get("step")
+    items = []
+    for i, raw in enumerate(args["actions"], 1):
+        step = raw.get("step") or default_step
+        if not step:
+            raise ValueError(f"action {i}: no step (give `step` on the action or the call)")
+        has_move = "axis" in raw or "target" in raw
+        if has_move == ("command" in raw):
+            raise ValueError(f"action {i}: give either axis+target or command")
+        if has_move:
+            if raw.get("axis") not in AXIS_KEYS or raw.get("target") is None:
+                raise ValueError(f"action {i}: needs a known axis and a target")
+            action = AxisMove(str(raw["axis"]), float(raw["target"]))
+        else:
+            if raw["command"] not in COMMAND_KEYS:
+                raise ValueError(f"action {i}: unknown command {raw['command']!r}")
+            action = CommandAction(str(raw["command"]))
+        items.append(SequenceItem(str(step), action, str(raw.get("rationale", ""))))
+    return items
+
+
+def make_guard(session, args: dict):
+    """Camera guard for a queue from the tool's ``guard`` argument (None: no guard)."""
+    raw = args.get("guard")
+    if raw is None:
+        return None
+    if getattr(session, "vision", None) is None:
+        raise ValueError("a camera guard needs the Load Lock Cam, which this session lacks")
+    return QueueGuard(GuardSpec.from_args(raw))
 
 
 class SampleExchangeCommissioningAgent(ToolPlugin):

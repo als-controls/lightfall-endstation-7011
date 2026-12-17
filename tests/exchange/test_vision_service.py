@@ -1,0 +1,205 @@
+"""Vision service, guards and their wiring into the commissioning session."""
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from lightfall_endstation_7011.exchange.commissioning import CommissioningSession, SequenceItem
+from lightfall_endstation_7011.exchange.interlocks import AxisMove
+from lightfall_endstation_7011.exchange.journal import Journal
+from lightfall_endstation_7011.exchange.vision_service import (
+    GuardSpec,
+    QueueGuard,
+    VisionService,
+    check_guard,
+    summary_line,
+)
+
+from .fakes import FakeIO, ScriptedOperator, parked_state
+from .test_llcam import LABELS, frame
+
+
+def _state(name, **flags):
+    lab = LABELS[name]
+    s = parked_state(grabber_z=lab["grabber_z"], ll_z=lab["ll_z"], ll_rot=lab["ll_rot"])
+    return replace(s, flags={**s.flags, "gripper_open_cmd": lab["gripper"] == "open", **flags})
+
+
+class FixtureCamera:
+    """Serves fixture frames by name; the service's preparer decodes them as-is."""
+
+    def __init__(self, *names):
+        self.queue = list(names)
+
+    def grab_jpeg(self) -> bytes:
+        name = self.queue.pop(0)
+        buf = io.BytesIO()
+        Image.fromarray(frame(name).astype(np.uint8)).save(buf, "PNG")
+        return buf.getvalue()
+
+
+def _decode(data: bytes) -> np.ndarray:
+    return np.asarray(Image.open(io.BytesIO(data)), np.float32)
+
+
+def _service(tmp_path, *names):
+    return VisionService(FixtureCamera(*names), tmp_path, preparer=_decode)
+
+
+def test_baseline_needs_a_parked_grabber_and_is_per_pose(tmp_path):
+    svc = _service(tmp_path, "c_park")
+    with pytest.raises(ValueError, match="parked"):
+        svc.set_baseline(_state("a3_3035", grabber_parked=False))
+    b = svc.set_baseline(_state("c_park"))
+    assert b["dock_y"] == pytest.approx(844.32, abs=0.3)
+    reloaded = VisionService(FixtureCamera(), tmp_path, preparer=_decode)
+    assert reloaded.store.baseline_for(_state("a3_3035").positions) is not None
+    other_pose = _state("a3_3035").positions | {"ll_rot": -270.0}
+    assert reloaded.store.baseline_for(other_pose) is None
+
+
+def test_observation_reads_the_grip_and_is_saved(tmp_path):
+    svc = _service(tmp_path, "c_park", "g3_3035")
+    svc.set_baseline(_state("c_park"))
+    obs = svc.observe(_state("g3_3035"), label="grip")
+    assert obs["gripper"]["state"] == "closed" and obs["gripper"]["agrees_with_command"]
+    assert 0.20 <= obs["dock"]["deflection_mm"] <= 0.30 and obs["dock"]["camera_ok"]
+    assert obs["peg"]["seated"]
+    saved = (tmp_path / "observations.jsonl").read_text().splitlines()
+    assert json.loads(saved[-1])["label"] == "grip"
+    assert list((tmp_path / "frames").rglob("*grip.jpg"))
+
+
+def test_observation_flags_gripper_disagreeing_with_command(tmp_path):
+    svc = _service(tmp_path, "a3_2955")
+    obs = svc.observe(_state("a3_2955", gripper_open_cmd=False))  # commanded closed
+    assert obs["gripper"]["agrees_with_command"] is False
+    assert any("commanded closed" in w for w in obs["warnings"])
+    assert any("no dock baseline" in w for w in obs["warnings"])
+
+
+def test_alignment_templates_apply_at_their_rotation(tmp_path):
+    svc = _service(tmp_path, "e3_2635", "c_1135", "e3_1960")
+    svc.teach_template("face_a.hole1", _state("e3_2635"))
+    far = svc.observe(_state("c_1135"))["align"]["face_a.hole1"]
+    assert not far["trusted"]
+    near = svc.observe(_state("e3_1960"))["align"]["face_a.hole1"]
+    assert near["trusted"] and abs(near["correction_mm"]) < 0.01
+
+
+def test_summary_line():
+    assert "unavailable" in summary_line({"error": "timeout"})
+    line = summary_line({"dock": {"edge_y": 844.0, "deflection_mm": 0.25},
+                         "gripper": {"state": "closed"}, "peg": {"rim_px": 5, "seated": True}})
+    assert "dock +0.250 mm" in line and "gripper closed" in line and "seated?" in line
+
+
+# --- guards ---------------------------------------------------------------------------
+
+
+def _obs(d=None, **extra):
+    o = {"dock": {"edge_y": 844.0, "camera_ok": True}}
+    if d is not None:
+        o["dock"]["deflection_mm"] = d
+    o.update(extra)
+    return o
+
+
+@pytest.mark.parametrize("obs,prev,spec,expect", [
+    (_obs(0.10), None, GuardSpec(), None),
+    (_obs(0.40), None, GuardSpec(), "beyond"),
+    (_obs(0.20), _obs(0.10), GuardSpec(), "changed +0.100"),
+    (_obs(0.20), _obs(0.15), GuardSpec(), None),
+    (_obs(0.0, grabber={"error_mm": 0.6}), None, GuardSpec(), "from its readback"),
+    (_obs(0.0, peg={"seated": True}), None, GuardSpec(stop_when=("seated",)), "reached: seated"),
+    (_obs(0.0, peg={"released": True}), None, GuardSpec(stop_when=("seated",)), None),
+    ({"error": "timeout"}, None, GuardSpec(), "camera unavailable"),
+    ({"error": "timeout"}, None, GuardSpec(require_camera=False), None),
+    ({"dock": {"edge_y": 844, "deflection_mm": 0.0, "camera_ok": False}}, None, GuardSpec(),
+     "camera check failed"),
+])
+def test_check_guard(obs, prev, spec, expect):
+    reason = check_guard(obs, spec, prev)
+    assert (reason is None) if expect is None else (expect in reason)
+
+
+def test_guard_spec_rejects_unknown_fields():
+    with pytest.raises(ValueError):
+        GuardSpec.from_args({"max_deflection": 1})
+    with pytest.raises(ValueError):
+        GuardSpec.from_args({"stop_when": ["teleported"]})
+    assert GuardSpec.from_args({"stop_when": ["released"]}).stop_when == ("released",)
+
+
+# --- session wiring -------------------------------------------------------------------
+
+
+class ScriptedVision:
+    """Stands in for VisionService: returns the next scripted observation."""
+
+    def __init__(self, observations):
+        self.observations = list(observations)
+        self.labels = []
+
+    def observe(self, state, label="observe", gripper_cmd_open=None):
+        self.labels.append(label)
+        nxt = self.observations.pop(0)
+        if isinstance(nxt, Exception):
+            raise nxt
+        return nxt
+
+
+async def _direct(fn, *args):
+    return fn(*args)
+
+
+def _session(tmp_path, vision, answers):
+    s = CommissioningSession(FakeIO(), ScriptedOperator(answers), Journal(tmp_path / "j.jsonl"),
+                             run_blocking=_direct, vision=vision)
+    assert asyncio.run(s.preflight())["passed"]
+    return s
+
+
+def test_every_executed_action_is_observed_and_shown_to_the_operator(tmp_path):
+    vision = ScriptedVision([_obs(0.12, gripper={"state": "open"})])
+    s = _session(tmp_path, vision, [("approved", ""), ("ok", "")])
+    out = asyncio.run(s.propose("align_slot", AxisMove("ll_z", 144.0), "x"))
+    assert out["vision"]["dock"]["deflection_mm"] == 0.12
+    outcome_dialog = s.approver.asked[1]
+    assert any(line.startswith("Camera: dock +0.120 mm") for line in outcome_dialog.lines)
+    assert s.journal.entries()[-1]["vision"]["dock"]["deflection_mm"] == 0.12
+    assert vision.labels == ["align_slot_ll_z_144"]
+
+
+def test_camera_failure_does_not_lose_the_move(tmp_path):
+    s = _session(tmp_path, ScriptedVision([RuntimeError("BCS down")]),
+                 [("approved", ""), ("ok", "")])
+    out = asyncio.run(s.propose("align_slot", AxisMove("ll_z", 144.0), "x"))
+    assert out["outcome"] == "ok" and out["vision"] == {"error": "BCS down"}
+
+
+def test_guarded_queue_stops_when_seated(tmp_path):
+    vision = ScriptedVision([
+        _obs(0.0, peg={"rim_px": 15}),                   # before the queue
+        _obs(0.02, peg={"rim_px": 15}),
+        _obs(0.04, peg={"rim_px": 6, "seated": True}),   # seated after the 2nd move
+    ])
+    s = _session(tmp_path, vision, [("approved", ""), ("ok", "")] * 3)
+    items = [SequenceItem("align_slot", AxisMove("ll_z", t), "x") for t in (144.0, 143.0, 142.0)]
+    out = asyncio.run(s.propose_sequence(items, guard=QueueGuard(GuardSpec(stop_when=("seated",)))))
+    assert out["stop_reason"] == "guard: reached: seated" and out["stopped_at"] == 2
+    assert vision.labels[0] == "sequence_start"
+
+
+def test_guarded_queue_stops_on_a_sudden_deflection_from_the_first_move(tmp_path):
+    vision = ScriptedVision([_obs(0.0), _obs(0.15)])  # before, after move 1: new contact
+    s = _session(tmp_path, vision, [("approved", ""), ("ok", "")])
+    items = [SequenceItem("align_slot", AxisMove("ll_z", t), "x") for t in (144.0, 143.0)]
+    out = asyncio.run(s.propose_sequence(items, guard=QueueGuard(GuardSpec())))
+    assert out["stopped_at"] == 1 and "changed +0.150" in out["stop_reason"]
