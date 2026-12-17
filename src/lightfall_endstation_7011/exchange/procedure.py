@@ -32,14 +32,15 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "precheck", "ll", "Check the starting state",
         "Know where everything is before anything moves.",
-        ("read status: all axes, gripper command, VVR1104, transfer arm, LL vacuum",),
-        "Grabber parked (about 1.6 mm), gripper open, no peg on the grabber.",
+        ("read status: all axes, gripper command, VVR1104, grabber parked switch, LL vacuum",),
+        "Grabber parked (lower stop, about 4.0 mm, parked switch ON), gripper open, no peg on "
+        "the grabber.",
         "Fully automatable: read-only checks with fixed pass conditions.",
     ),
     Step(
         "rotate_to_slot_view", "ll", "Rotate the dock to the slot view",
         "Show the slots face-on to cam-LL so the target slot can be lined up by eye.",
-        ("ll_rot -> slot-view angle for the target slot's face (≈0° seen in the recordings)",),
+        ("ll_rot -> slot-view angle for the target slot's face (face A: -180°, taught 2026-12-17)",),
         "cam-LL looks into the slot face; the target slot and its neighbours are visible.",
         "Needs taught slot-view angles per face; then a single move plus a vision check "
         "that the face is the expected one.",
@@ -56,7 +57,7 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "rotate_to_exchange", "ll", "Rotate back to the exchange orientation",
         "Point the slot's peg down at the grabber.",
-        ("ll_rot -> exchange angle for this face (≈-90° seen in the recordings)",),
+        ("ll_rot -> exchange angle for this face (face A ≈-270°, face B ≈-180° as of 2026-12-17; confirm by eye)",),
         "Peg flange hanging below the holder, centred over the grabber.",
         "Single move; verify rotation returned (alignment template in the exchange view).",
     ),
@@ -65,7 +66,8 @@ LOAD_FROM_LL: tuple[Step, ...] = (
         "Bring the prongs around the flange without pushing the dock too far.",
         ("grabber_rot to the sample's chamber orientation, chosen by the operator (set "
          "while parked; it is carried unchanged to the chamber)",
-         "grabber_z -> 23 mm (fast)", "grabber_z up in ≤1 mm steps to about 28 mm"),
+         "grabber_z -> 23 mm (fast)",
+         "grabber_z up in ≤2 mm steps to the grab height (hole 1: 30.35 on 2026-12-17)"),
         "Prongs straddle the flange; the dock lifts slightly on contact (about 0.1 mm).",
         "Deflection tracking gives contact and seating (exchange.vision.deflection); "
         "needs the cam-LL deflection ROI and limits agreed here.",
@@ -80,23 +82,28 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "extract", "ll", "Pull the peg out of the holder",
         "Withdraw the pin without dragging the dock down too far.",
-        ("grabber_z down in ≤1 mm steps to 24 mm", "grabber_z -> park (about 1.6 mm)"),
-        "The pin slides out; the dock dips while it slides (about 0.2 mm) and recovers.",
+        ("grabber_z down in ≤2 mm steps until the pin clears the dock (≈1 mm of grip slack, "
+         "then ≈21 mm of pin: clear by ≈9 mm on 2026-12-17)",
+         "grabber_z -> park (the lower stop, about 4.0 mm)"),
+        "The pin slides out; the dock dips while it slides (0.14-0.26 mm on 2026-12-17) and "
+        "recovers.",
         "Deflection limits stop a stuck pin; peg-on-grabber check at park.",
     ),
     Step(
         "clear_dock", "ll", "Move the dock out of the grabber's path",
         "Open the way up into the chamber.",
-        ("ll_z -> clear position (to be taught)",),
+        ("ll_z -> clear position (taught 2026-12-17: 6.0, 1 mm inside the 5.0 soft limit; "
+         "the dock must be well out of the grabber arm's path up to the chamber, not just "
+         "off the pin)",),
         "Nothing above the grabber in cam-LL.",
         "Single move to a taught position; the image check that the path is empty.",
     ),
     Step(
         "open_gate", "chamber", "Open VVR1104",
         "Required before the grabber enters the chamber (Ron).",
-        ("gate_open", "confirm VVR1104:isOpen"),
+        ("gate_open", "confirm VVR1104:IsOpen"),
         "Valve reads open on the EPS screen.",
-        "One command plus the isOpen readback.",
+        "One command plus the IsOpen readback.",
         enabled=False,
     ),
     Step(

@@ -62,10 +62,12 @@ COMMANDS: dict[str, Command] = {
 # Read-only EPS flags. None when unreadable; interlocks treat None as "unknown".
 FLAGS: dict[str, str] = {
     "gripper_open_cmd": "BL0701:Gripper:OpenCmd",  # commanded, NOT sensed
-    "gate_open": "BL0701:VVR1104:isOpen",
-    "gate_closed": "BL0701:VVR1104:isClosed",
-    "transfer_arm_retracted": "BL0701:TransferArm:Retracted",  # probably the grabber (Ron)
-    "ll_vacuum_ok": "BL0701:CCG116:OKLL",
+    "gate_open": "BL0701:VVR1104:IsOpen",
+    "gate_closed": "BL0701:VVR1104:IsClosed",
+    # Despite the PV name this is the grabber-parked switch: ON with the grabber on its
+    # lower stop (Ron, 2026-12-17).
+    "grabber_parked": "BL0701:TransferArm:Retracted",
+    "ll_vacuum_ok": "BL0701:CCG116:OK",  # OKLL does not exist; OK accepted by Ron 2026-12-17
 }
 
 
@@ -92,11 +94,14 @@ SLOT_HINTS: dict[int, SlotHint] = {
     5: SlotHint(5, "B", None, None, "never logged"),
 }
 
-# Dock rotation that points each face's pegs down at the grabber. Face A (holes 1-3):
-# -90, "had to reset -86 to -90deg for the 3 holes down position" (2026-10-20). Face B
-# (holes 4-5): 90 deg from face A in older logs (-368 vs -98), so about 0 now; confirm.
-# At 0 face A also faces cam-LL, which is the slot view seen in the recordings.
-FACE_EXCHANGE_ANGLES: dict[str, float] = {"A": -90.0, "B": 0.0}
+# Dock rotation that points each face's pegs down at the grabber. The 2026-10-20 log
+# had face A (holes 1-3) down at -90, but on 2026-12-17 the ll_rot frame was 180 deg
+# from that (Ron/Sophie, by eye): face A faces back at 0, UP at -90, toward cam-LL at
+# -180 (slot view, taught) and down at -270 (= +90). Face B is 90 deg on: up at 0,
+# toward the camera at -90, down at -180. Both down angles are derived from what was
+# seen at 0/-90/-180; confirm each by eye on first use. The interlocks only allow the
+# grabber to rise out of park at one of these angles (mod 360).
+FACE_EXCHANGE_ANGLES: dict[str, float] = {"A": -270.0, "B": -180.0}
 
 # Chamber-side exchange pose from the same sheet, transfers since 2026-04-08 (Ron,
 # 2026-12-10: use the log values, so theta is 186-188, not a nominal 180). Search
@@ -114,20 +119,41 @@ class Limits:
     """Geometry and step limits the interlocks enforce."""
 
     # Grabber at or below this is clear of the LL holder, so the dock may move or
-    # rotate, theta may turn, and the gate may close. Park reads ~1.60; in the
-    # recordings a held pin was clear of the LL by ~3.7 mm.
-    grabber_clearance_mm: float = 3.0
+    # rotate, theta may turn, and the gate may close. Park read ~1.60 in the log; in
+    # the recordings a held pin was clear of the LL by ~3.7 mm. On 2026-12-17 park (the
+    # physical lower limit, LLS=1, TransferArm:Retracted ON) read 3.99, so the
+    # grabber_z frame has shifted by ~+2.4 mm; Ron chose to raise this from 3.0 to 4.5
+    # (park + 0.5 mm) rather than re-zero. Park re-taught 2026-12-17 at 4.02 (Ron: the
+    # lower stop); a move ending there with the parked switch ON counts as reached.
+    grabber_clearance_mm: float = 4.5
     # Above this the grabber is near the peg: only fine steps. The alignment log has
     # LL grabs as low as 24.56 mm (a sample sticking out of its screw), so leave margin.
     grabber_approach_mm: float = 23.0
-    grabber_fine_step_mm: float = 1.0
+    # 1.0 -> 2.0 mm on 2026-12-17 at Ron's request, after a clean grab and a ~21 mm
+    # extraction of hole 1 in 0.2-1 mm steps (dock drag never above ~0.26 mm).
+    grabber_fine_step_mm: float = 2.0
+    # Slack on every step limit for readback noise: a 1.00005 mm step computed from a
+    # 24.35005 readback was refused on 2026-12-17.
+    step_slack: float = 0.005
     # LL grabs since the 2026-04-08 re-zero: 24.56-28.0 mm (27.8-28.0 after the
-    # 2026-10-20 gripper/dock upgrade).
-    gripper_window_mm: tuple[float, float] = (24.5, 28.5)
+    # 2026-10-20 gripper/dock upgrade). On 2026-12-17 Ron shifted this and
+    # grabber_ll_max_mm by +2.4 mm for the grabber_z frame shift (park 1.6 -> 3.99);
+    # the offset was only measured at park, so find seating by eye. The approach
+    # threshold below was deliberately left at 23.0 (more fine steps, not fewer).
+    gripper_window_mm: tuple[float, float] = (26.9, 30.9)
     # Highest grabber Z that stays in the LL. Above it the grabber enters the chamber,
     # which stays refused until the chamber leg is configured (geometry unknown).
-    grabber_ll_max_mm: float = 28.5
+    grabber_ll_max_mm: float = 30.9
     chamber_enabled: bool = False
+    # The grabber may only rise above grabber_clearance_mm with ll_rot within this of a
+    # face exchange angle (mod 360); otherwise it climbs into the side/back of the dock.
+    # Added 2026-12-17 after ll_rot was found 180 deg off the logged frame (Ron).
+    # Widened 1.0 -> 2.5 deg the same day at Ron's request: the grabber only passed
+    # hole 1's flange at ll_rot -268.06, 1.94 deg from face A's -270 (the side camera
+    # cannot see a rotation error of that size; the operators found it by hand).
+    face_exchange_angles: dict[str, float] = field(
+        default_factory=lambda: dict(FACE_EXCHANGE_ANGLES))
+    exchange_angle_tol_deg: float = 2.5
 
 
 @dataclass(frozen=True)

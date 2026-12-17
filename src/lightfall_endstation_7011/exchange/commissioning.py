@@ -70,7 +70,8 @@ class CommissioningSession:
             "chamber_hints": CHAMBER_HINTS,
             "notes": [
                 "gripper_open_cmd is the COMMANDED state, not a sensor",
-                "grabber park reads about 1.6 mm even when commanded to 0",
+                "grabber park is the lower stop (about 4.02 mm since 2026-12-17); grabber_parked "
+                "is ON there",
             ],
         }
 
@@ -160,9 +161,20 @@ class CommissioningSession:
             else:
                 await self._run(self.io.command, action.command)
         except Exception as exc:  # noqa: BLE001 - report every hardware failure
-            record["error"] = str(exc)
-            self.journal.write("move", **record)
-            return record
+            parked_state = None
+            if isinstance(action, AxisMove) and action.axis == "grabber_z":
+                parked_state = await self._run(self.io.snapshot)
+                if not _on_park_stop(action, parked_state, self.config):
+                    parked_state = None
+            if parked_state is None:
+                record["error"] = str(exc)
+                self.journal.write("move", **record)
+                return record
+            # Ended on the grabber's lower stop with the parked switch ON: the motor
+            # reports failure there by design (Ron, 2026-12-17), so this is a park.
+            record["park_stop"] = True
+            record["motor_status"] = str(exc)
+            record["readback"] = parked_state.positions.get("grabber_z")
 
         after = await self._run(self.io.snapshot)
         record["after"] = _positions(after)
@@ -171,7 +183,12 @@ class CommissioningSession:
             axis = self.config.axes[action.axis]
             final = after.positions.get(action.axis)
             reached = final is not None and abs(final - action.target) <= axis.tolerance
+            if not reached and _on_park_stop(action, after, self.config):
+                reached = True
+                record["park_stop"] = True
             record["reached"] = reached
+            if record.get("park_stop"):
+                lines.append("Stopped on the grabber's lower stop with the parked switch ON")
             if not reached:
                 lines.append(f"Did NOT land within {axis.tolerance} {axis.units} of the target")
 
@@ -230,6 +247,21 @@ class CommissioningSession:
         cmd = self.config.commands[action.command]
         return (f"Write 1 to {cmd.pv}",
                 f"Grabber Z now {state.positions.get('grabber_z'):.3f} mm")
+
+
+def _on_park_stop(action: Action, state: MachineState, config: ExchangeConfig) -> bool:
+    """A grabber_z move aimed at or below where the grabber stopped, which is resting
+    on its lower stop with the parked switch ON and not moving."""
+    if not (isinstance(action, AxisMove) and action.axis == "grabber_z"):
+        return False
+    final = state.positions.get("grabber_z")
+    return (
+        final is not None
+        and state.flags.get("grabber_parked") is True
+        and state.moving.get("grabber_z") is False
+        and final <= config.limits.grabber_clearance_mm
+        and action.target <= final + config.axes["grabber_z"].tolerance
+    )
 
 
 def _describe(action: Action) -> dict[str, Any]:

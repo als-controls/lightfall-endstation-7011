@@ -98,6 +98,53 @@ def test_hardware_failure_is_reported(io, tmp_path):
     assert "following error" in out["error"]
 
 
+class _ParkStopIO(FakeIO):
+    """grabber_z ends on its lower stop at 4.02: the motor reports failure there."""
+
+    stop_at: float = 4.02
+    parks: bool = True
+
+    def move(self, axis, target, timeout):
+        if axis != "grabber_z":
+            return super().move(axis, target, timeout)
+        self.moves.append((axis, target))
+        final = max(target, self.stop_at)
+        self.state = replace(
+            self.state,
+            positions={**self.state.positions, "grabber_z": final},
+            flags={**self.state.flags, "grabber_parked": self.parks and final <= self.stop_at},
+        )
+        raise RuntimeError("MoveStatus(done=False, success=False) has failed")
+
+
+def _raised_io(parks=True):
+    io = _ParkStopIO()
+    io.parks = parks
+    io.state = replace(io.state,
+                       positions={**io.state.positions, "grabber_z": 9.15},
+                       flags={**io.state.flags, "grabber_parked": False})
+    return io
+
+
+@pytest.mark.parametrize("target", [3.99, 0.0])
+def test_move_ending_on_park_stop_counts_as_reached(tmp_path, target):
+    io = _raised_io()
+    op = ScriptedOperator([("approved", ""), ("ok", "")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose("extract", AxisMove("grabber_z", target), "park"))
+    assert "error" not in out
+    assert out["park_stop"] and out["reached"] and out["readback"] == 4.02
+    assert "failed" in out["motor_status"]
+    assert any("lower stop" in line for line in op.asked[1].lines)
+
+
+def test_failure_short_of_park_stop_is_still_an_error(tmp_path):
+    io = _raised_io(parks=False)  # stopped, but the parked switch is OFF
+    s = _session(io, ScriptedOperator([("approved", "")]), tmp_path)
+    out = run(s.propose("extract", AxisMove("grabber_z", 3.99), "park"))
+    assert "failed" in out["error"] and not out.get("park_stop")
+
+
 def test_missed_target_is_shown_to_operator(io, tmp_path):
     io.overshoot = 0.3
     op = ScriptedOperator([("approved", ""), ("not_ok", "stopped short")])
@@ -140,4 +187,4 @@ def test_status_includes_taught_values(io, tmp_path):
 def test_status_carries_slot_hints(io, tmp_path):
     status = run(_session(io, ScriptedOperator(), tmp_path).status())
     assert status["slot_hints"][1]["ll_z"] == 132.0
-    assert status["face_exchange_angles"]["A"] == -90.0
+    assert status["face_exchange_angles"]["A"] == -270.0

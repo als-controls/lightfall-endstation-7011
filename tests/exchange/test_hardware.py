@@ -86,7 +86,7 @@ def test_snapshot_marks_missing_axes_unreadable():
 
 
 def test_unreadable_flag_is_none():
-    signals = {"BL0701:VVR1104:isOpen": _Sig(fail=True)}
+    signals = {"BL0701:VVR1104:IsOpen": _Sig(fail=True)}
     state = _io(_Catalog(), signals).snapshot()
     assert state.flags["gate_open"] is None
 
@@ -119,3 +119,25 @@ def test_command_writes_one():
     io = _io(_Catalog(), signals)
     io.command("gripper_close")
     assert signals["BL0701:Gripper:CloseReq"].puts == [1]
+
+
+class _AccessSig:
+    def __init__(self, write, connected=True, connect_error=False):
+        self.write_access, self.connected, self._err = write, connected, connect_error
+
+    def wait_for_connection(self, timeout=None):
+        if self._err:
+            raise TimeoutError("not connected")
+
+
+@pytest.mark.parametrize("sig,expected", [
+    (_AccessSig(True), True),
+    (_AccessSig(False), False),
+    # caproto ophyd reports write_access=True before connecting: never trust that
+    (_AccessSig(True, connected=False), None),
+    (_AccessSig(True, connect_error=True), None),
+])
+def test_write_access_only_counts_once_connected(sig, expected):
+    from lightfall_endstation_7011.exchange.hardware import _write_access
+
+    assert _write_access(sig, timeout=0.1) is expected

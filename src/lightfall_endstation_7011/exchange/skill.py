@@ -48,7 +48,7 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
         description=(
             "Read-only snapshot of the sample exchanger: positions of ll_z, ll_rot, "
             "grabber_rot, grabber_z, theta; whether each is moving; motor soft limits; EPS "
-            "flags (gripper COMMANDED state, VVR1104 open/closed, transfer arm retracted, LL "
+            "flags (gripper COMMANDED state, VVR1104 open/closed, grabber parked switch, LL "
             "vacuum OK); and values taught so far. Call before proposing any action."
         ),
         input_schema={"type": "object", "properties": {}},

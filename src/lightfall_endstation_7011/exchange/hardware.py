@@ -143,7 +143,8 @@ class CatalogIO:
                 resolved=True,
                 position=_position(dev),
                 soft_limits=_soft_limits(dev),
-                write_access=_write_access(getattr(dev, "user_setpoint", dev)),
+                write_access=_write_access(getattr(dev, "user_setpoint", dev),
+                                           self._read_timeout),
             )
             axes[key] = row
         flags = {
@@ -153,7 +154,7 @@ class CatalogIO:
         commands = {}
         for key, cmd in self.config.commands.items():
             try:
-                access = _write_access(self.signal(cmd.pv))
+                access = _write_access(self.signal(cmd.pv), self._read_timeout)
             except Exception:  # noqa: BLE001
                 access = None
             commands[key] = {"pv": cmd.pv, "write_access": access}
@@ -218,7 +219,23 @@ def _soft_limits(dev: Any) -> tuple[float, float] | None:
         return None
 
 
-def _write_access(sig: Any) -> bool | None:
+def _write_access(sig: Any, timeout: float = 2.0) -> bool | None:
+    """CA write access, read only once the channel is connected.
+
+    An unconnected ophyd ``EpicsSignal`` (caproto layer) reports ``write_access=True``
+    by default, so reading it before the connection completes reports a read-only
+    channel as writable (2026-12-17: the EPS request PVs, served read-only by the
+    cagw-bldmz gateway, passed preflight and then refused gripper_close). Unconnected
+    or unknown -> None ("not reported").
+    """
+    wait = getattr(sig, "wait_for_connection", None)
+    if wait is not None:
+        try:
+            wait(timeout=timeout)
+        except Exception:  # noqa: BLE001 - not connected: access unknown
+            return None
+    if getattr(sig, "connected", True) is False:
+        return None
     try:
         val = getattr(sig, "write_access")
     except Exception:  # noqa: BLE001

@@ -22,7 +22,7 @@ def test_parked_dock_move_allowed():
     assert check(AxisMove("ll_z", 140.0), _state(), CFG).allowed
 
 
-@pytest.mark.parametrize("axis,target", [("ll_z", 140.0), ("ll_rot", 0.0), ("theta", 180.0)])
+@pytest.mark.parametrize("axis,target", [("ll_z", 140.0), ("ll_rot", -180.0), ("theta", 180.0)])
 def test_dock_and_theta_refused_with_grabber_raised(axis, target):
     verdict = check(AxisMove(axis, target), _state(grabber_z=10.0), CFG)
     assert not verdict.allowed
@@ -42,26 +42,37 @@ def test_fast_move_up_to_approach_height_allowed():
 @pytest.mark.parametrize("current,target,ok", [
     (24.0, 25.0, True), (24.0, 26.5, False), (27.0, 28.0, True), (28.0, 23.0, False),
     (1.6, 25.0, False),
+    # 2 mm near the dock since 2026-12-17 (Ron), with 0.005 mm slack for readback noise
+    (26.0, 28.0, True), (28.0, 26.0, True), (24.0, 26.004, True), (24.0, 26.01, False),
+    (24.35005, 22.35, True), (30.35, 28.34, False),
 ])
 def test_fine_steps_near_the_peg(current, target, ok):
     assert check(AxisMove("grabber_z", target), _state(grabber_z=current), CFG).allowed is ok
 
 
 def test_chamber_entry_refused_until_enabled():
-    verdict = check(AxisMove("grabber_z", 29.0), _state(grabber_z=28.5), CFG)
+    top = CFG.limits.grabber_ll_max_mm
+    verdict = check(AxisMove("grabber_z", top + 0.5), _state(grabber_z=top), CFG)
     assert not verdict.allowed
     assert any("chamber" in v for v in verdict.violations)
 
 
 def test_chamber_entry_needs_gate_open_when_enabled():
     cfg = ExchangeConfig(limits=Limits(chamber_enabled=True))
-    closed = _state(grabber_z=28.5)
-    assert not check(AxisMove("grabber_z", 29.0), closed, cfg).allowed
+    top = cfg.limits.grabber_ll_max_mm
+    closed = _state(grabber_z=top)
+    assert not check(AxisMove("grabber_z", top + 0.5), closed, cfg).allowed
     opened = _flags(closed, gate_open=True)
-    assert check(AxisMove("grabber_z", 29.0), opened, cfg).allowed
+    assert check(AxisMove("grabber_z", top + 0.5), opened, cfg).allowed
 
 
-@pytest.mark.parametrize("z,ok", [(1.6, False), (23.0, False), (24.6, True), (27.9, True), (29.0, False)])
+_LO, _HI = Limits().gripper_window_mm
+
+
+@pytest.mark.parametrize("z,ok", [
+    (1.6, False), (23.0, False), (_LO - 0.1, False), (_LO + 0.1, True), (_HI - 0.1, True),
+    (_HI + 0.5, False),
+])
 def test_gripper_only_at_grab_height(z, ok):
     assert check(CommandAction("gripper_close"), _state(grabber_z=z), CFG).allowed is ok
 
@@ -69,9 +80,9 @@ def test_gripper_only_at_grab_height(z, ok):
 def test_gate_close_rules():
     assert check(CommandAction("gate_close"), _state(), CFG).allowed
     assert not check(CommandAction("gate_close"), _state(grabber_z=10.0), CFG).allowed
-    not_retracted = _flags(_state(), transfer_arm_retracted=False)
+    not_retracted = _flags(_state(), grabber_parked=False)
     assert not check(CommandAction("gate_close"), not_retracted, CFG).allowed
-    unknown = _flags(_state(), transfer_arm_retracted=None)
+    unknown = _flags(_state(), grabber_parked=None)
     verdict = check(CommandAction("gate_close"), unknown, CFG)
     assert verdict.allowed and verdict.warnings
 
@@ -118,3 +129,30 @@ def test_theta_reaches_the_logged_exchange_angle_in_one_move():
     target = CHAMBER_HINTS["theta"]["value"]
     assert check(AxisMove("theta", target), _state(theta=0.0), CFG).allowed
     assert check(AxisMove("theta", 0.0), _state(theta=target), CFG).allowed
+
+
+@pytest.mark.parametrize("rot,ok", [
+    (-270.0, True), (90.0, True), (-269.5, True), (-180.0, True),  # face A, A mod 360, B
+    (-268.06, True), (-271.9, True),  # 2026-12-17: face A passed the flange at -268.06
+    (-90.0, False), (0.0, False), (-265.0, False), (-267.4, False), (-272.6, False),
+])
+def test_grabber_rises_only_at_a_face_exchange_angle(rot, ok):
+    verdict = check(AxisMove("grabber_z", 20.0), _state(ll_rot=rot), CFG)
+    assert verdict.allowed is ok
+    if not ok:
+        assert any("exchange angle" in v for v in verdict.violations)
+
+
+def test_grabber_may_always_lower_whatever_the_angle():
+    assert check(AxisMove("grabber_z", 23.0), _state(ll_rot=-90.0, grabber_z=24.0), CFG).allowed
+
+
+def test_grabber_rise_refused_when_dock_rotation_unreadable():
+    verdict = check(AxisMove("grabber_z", 20.0), _state(ll_rot=None), CFG)
+    assert not verdict.allowed
+
+
+def test_step_limit_slack_absorbs_readback_noise():
+    # ll_z max_step 15: a 15.00005 step from a noisy readback passes, 15.01 does not
+    assert check(AxisMove("ll_z", 144.6 - 15.00005), _state(), CFG).allowed
+    assert not check(AxisMove("ll_z", 144.6 - 15.01), _state(), CFG).allowed

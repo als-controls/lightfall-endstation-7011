@@ -78,7 +78,7 @@ def check(action: Action, state: MachineState, config: ExchangeConfig) -> Verdic
             return Verdict(tuple(violations), tuple(warnings))
         delta = action.target - current
 
-        if abs(delta) > axis.max_step:
+        if abs(delta) > axis.max_step + lim.step_slack:
             violations.append(
                 f"{axis.label}: step {delta:+.3f} {axis.units} exceeds the commissioning "
                 f"limit of {axis.max_step} {axis.units}; split it into smaller moves"
@@ -128,11 +128,11 @@ def check(action: Action, state: MachineState, config: ExchangeConfig) -> Verdic
                     f"the gate may only close with the grabber at or below "
                     f"{lim.grabber_clearance_mm} mm (grabber Z is {grabber_z:.3f})"
                 )
-            retracted = state.flags.get("transfer_arm_retracted")
-            if retracted is False:
-                violations.append("EPS reports the transfer arm is NOT retracted")
-            elif retracted is None:
-                warnings.append("transfer-arm-retracted flag unreadable")
+            parked = state.flags.get("grabber_parked")
+            if parked is False:
+                violations.append("EPS reports the grabber is NOT parked")
+            elif parked is None:
+                warnings.append("grabber-parked flag unreadable")
         if action.command == "gate_open":
             vac = state.flags.get("ll_vacuum_ok")
             if vac is False:
@@ -151,11 +151,13 @@ def _grabber_z_rules(
     lim = config.limits
     out: list[str] = []
     near = max(current, target) > lim.grabber_approach_mm
-    if near and abs(target - current) > lim.grabber_fine_step_mm + 1e-9:
+    if near and abs(target - current) > lim.grabber_fine_step_mm + lim.step_slack:
         out.append(
             f"above {lim.grabber_approach_mm} mm the grabber moves in steps of at most "
             f"{lim.grabber_fine_step_mm} mm (requested {target - current:+.3f})"
         )
+    if target > current and target > lim.grabber_clearance_mm:
+        out += _exchange_angle_rule(state, config)
     if target > lim.grabber_ll_max_mm:
         if not lim.chamber_enabled:
             out.append(
@@ -165,3 +167,25 @@ def _grabber_z_rules(
         elif state.flags.get("gate_open") is not True:
             out.append("the grabber may only enter the chamber with VVR1104 confirmed open")
     return out
+
+
+def _angle_diff(a: float, b: float) -> float:
+    """Smallest absolute difference between two angles in degrees (mod 360)."""
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def _exchange_angle_rule(state: MachineState, config: ExchangeConfig) -> list[str]:
+    """Raising the grabber out of park needs a face pointing down at it."""
+    lim = config.limits
+    rot = state.positions.get("ll_rot")
+    if rot is None:
+        return ["dock rotation is unreadable; the grabber may not rise out of park"]
+    if any(_angle_diff(rot, a) <= lim.exchange_angle_tol_deg
+           for a in lim.face_exchange_angles.values()):
+        return []
+    angles = ", ".join(f"face {k} {v:g}" for k, v in sorted(lim.face_exchange_angles.items()))
+    return [
+        f"the grabber may only rise above {lim.grabber_clearance_mm} mm with the dock at a "
+        f"face exchange angle ({angles}, within {lim.exchange_angle_tol_deg:g} deg mod 360); "
+        f"dock rotation is {rot:.3f}"
+    ]

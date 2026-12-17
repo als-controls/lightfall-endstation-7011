@@ -14,6 +14,8 @@ def test_endstation_spec_parses():
     assert spec.name == "endstation-7011"
     assert "reflection_alignment" in spec.tools
     assert "reflection_alignment" in spec.skills
+    assert "sample_exchange" in spec.tools
+    assert "sample_exchange" in spec.skills
 
 
 def test_reflection_plugin_registers_the_spec():

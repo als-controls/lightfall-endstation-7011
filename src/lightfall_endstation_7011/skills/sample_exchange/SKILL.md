@@ -20,12 +20,17 @@ with a clear correction is a good run.
 - Samples sit on peg mounts. The LL holder ("dock") below the chamber holds 5 pegs,
   pin-up and flange-down, 12 mm apart: 3 on one face, 2 on a face 90° around.
   `ll_z` slides the dock under the grabber; `ll_rot` turns it.
-- The grabber points up and travels vertically (`grabber_z`; park reads ≈1.6 mm, grab
-  height ≈27.8–28.0 mm). Its prongs straddle the peg flange; `gripper_close` locks it.
+- The grabber points up and travels vertically (`grabber_z`). Park is its physical
+  lower stop: it reads ≈4.02 mm in today's frame, and the `grabber_parked` flag (PV
+  `BL0701:TransferArm:Retracted`, misnamed) is ON there. A move to park ends on the stop
+  and the motor reports failure; the tool counts that as reached when the parked switch
+  is ON. Grab height on 2026-12-17 was 30.35 mm (hole 1). Its prongs straddle the peg
+  flange; `gripper_close` locks it, with ≈1 mm of axial slack before it pulls.
 - `ll_z` does **not** reproduce, so slots are found by eye, never by remembered
   encoder values.
-- The dock is **springy**: it lifts ≈0.1 mm on contact and dips ≈0.2 mm while a pin is
-  pulled out. A lot more than that bends it out of place.
+- The dock is **springy**: it lifts ≈0.1 mm on contact and dips ≈0.15–0.25 mm while a
+  pin is pulled out. A lot more than that bends it out of place. Measure deflection
+  against a frame taken with the grabber **parked**, not one where it already touches.
 - The gripper has **no state sensor**. `gripper_open_cmd` only says what was commanded.
   Whether it actually closed is the operator's (and later the camera's) call.
 - The chamber leg (gate VVR1104, theta 186–188°, receptacle) is **disabled** until its
@@ -47,9 +52,15 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   - hole 5: never logged.
 
   Start the search at the hint and align by eye in the slot view.
-- **Faces.** Holes 1–3 point down at `ll_rot` -90 ("had to reset -86 to -90deg for the
-  3 holes down position"). The 2-hole face is 90° around, about 0. Confirm it and teach
-  it before use.
+- **Faces (as seen 2026-12-17; the 2026-10-20 log's "-90 = 3 holes down" is 180° off
+  in today's frame).** Face A (holes 1–3): back at `ll_rot` 0, UP at -90, toward the
+  Load Lock Cam at -180 (slot view, taught), down at -270 (= +90, exchange angle).
+  Face B (holes 4–5): up at 0, toward the camera at -90, down at -180. The down angles
+  are derived; confirm each by eye on first use. `ll_rot` moves are limited to 95° each,
+  so 180° turns go in two moves. The interlocks only let the grabber rise out of park
+  within 2.5° (mod 360) of a face exchange angle. On 2026-12-17 face A
+  only passed the flange at -268.06 (1.94° from -270), found by hand: the side camera
+  cannot see a rotation error that small, so ask the operator to check it from another view.
 - **New hardware since 2026-10-20.** The gripper (larger chamfer, opens to 9 mm) and the
   dock (larger chamfers) were replaced. Grabs since then: 27.8–28.0 mm. Older grabs ran
   24.5–27.7 mm.
@@ -83,12 +94,14 @@ work: only these tools carry the interlocks, the approval dialog and the journal
 Run `exchange_preflight` first, every session, before anything else. It confirms:
 - all five axes (`BL701:acr01:m3`–`m7`) are in the device catalog, with readable
   positions and soft limits;
-- write access to them and to the EPS request PVs, where reported;
+- write access to them and to the EPS request PVs, read once each channel connects;
 - the EPS flags read.
 
 - **Blockers:** list them for the operator in plain words, then stop. Nothing can move
   until they are fixed, so the run ends here. Typical causes: catalog not connected,
-  an axis missing from the catalog, no caproxy lease.
+  an axis missing from the catalog, no caproxy lease, or EPS request PVs reaching
+  tsuru only through the read-only CA gateway `cagw-bldmz` (gripper/gate commands
+  then fail; the operator can still run them from bl701scatter).
 - **Warnings:** read each to the operator and ask whether to go on. An unreadable
   VVR1104 status usually means the PV spelling (`:isOpen` vs `:IsOpen`). Write access
   "not reported" means the first approved move is the real test of the lease.
@@ -122,22 +135,29 @@ deviation is recorded and the operator has said how to proceed.
 ### Slot alignment
 
 Align slots in the **slot view**, not the exchange view:
-1. `ll_rot` to the slot-view angle for the target slot's face (≈0° in the recordings),
+1. `ll_rot` to the slot-view angle for the target slot's face (face A: -180°),
    so the slots face the camera. At that angle the other face's pegs point down, so keep
   the grabber parked.
 2. `ll_z` in small moves until the operator says the slot is centred on the
    grabber axis. Teach `ll_z.slot.<n>` only as a hint, since `ll_z` drifts.
-3. `ll_rot` back to that face's exchange angle (≈-90° in the recordings).
+3. `ll_rot` back to that face's exchange angle (face A: ≈-270°, face B: ≈-180°).
 Ask the operator to confirm the slot is still centred after rotating back. That check is
 evidence for whether the rotation is repeatable enough to rely on.
 
 ### Approaching the peg
 
-Above 23 mm the grabber moves in ≤1 mm steps (the interlocks enforce it). After each
-step, ask the operator whether the dock lifted or the prongs touched. Stop climbing once
-they report contact and seating. In the recordings seating came at 27.81–28.0 mm, not at
-a fixed height. Extract the same way: ≤1 mm steps until 23 mm, watching for the dock
-dragging down.
+Above 23 mm the grabber moves in ≤2 mm steps (the interlocks enforce it; raised from
+1 mm on 2026-12-17). Use smaller steps (0.2–0.5 mm) in the last 2 mm before the expected
+seat. After each step, ask the operator whether the dock lifted or the prongs touched.
+Stop climbing once they report contact and seating. Seating is not at a fixed height:
+27.81–28.0 mm in the old recordings, 30.35 mm on 2026-12-17 (grabber frame ≈2.4 mm
+higher today).
+
+Extract with the same step limit, watching for the dock dragging down. On 2026-12-17:
+the first ≈1 mm only took up grip slack (no dip, peg did not move), then the dock dipped
+0.14–0.26 mm while ≈21 mm of pin slid out; the pin cleared the dock between 10.1 and
+9.15 mm. Keep stepping until the camera shows a gap between the pin tip and the dock,
+**not** to a fixed height (the old "24 mm" end point is far too high), then go to park.
 
 ### Building trust
 
