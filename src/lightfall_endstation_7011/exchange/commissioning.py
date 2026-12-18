@@ -146,14 +146,31 @@ class CommissioningSession:
                 self.vision.observe, state, label, state.flags.get("gripper_open_cmd"))
             return out
 
-    async def _observe_after(self, label: str, state: MachineState) -> dict[str, Any] | None:
+    async def _observe_after(self, label: str, state: MachineState,
+                             before: dict[str, float] | None = None,
+                             settle: bool = False) -> dict[str, Any] | None:
+        """Camera observation after an action; ``settle``: wait until the image has
+        settled (judged from the frames, against the ``before`` metrics)."""
         if self.vision is None:
             return None
         try:
+            settled = getattr(self.vision, "observe_settled", None)
+            if settle and settled is not None:
+                return await self._run(settled, state, label,
+                                       state.flags.get("gripper_open_cmd"), before)
             return await self._run(self.vision.observe, state, label,
                                    state.flags.get("gripper_open_cmd"))
         except Exception as exc:  # noqa: BLE001 - a camera problem must not lose the record
             return {"error": str(exc)}
+
+    async def _metrics_before(self, state: MachineState) -> dict[str, float] | None:
+        grab = getattr(self.vision, "metrics_now", None)
+        if grab is None:
+            return None
+        try:
+            return await self._run(grab, state)
+        except Exception:  # noqa: BLE001 - settle then falls back to the quiet time
+            return None
 
     def procedure_steps(self) -> list[dict]:
         return [s.as_dict() for s in PROCEDURES[self.procedure]]
@@ -374,6 +391,9 @@ class CommissioningSession:
                        action: Action) -> list[str] | None:
         """Run an approved action, read back, observe. Fills ``record``; returns the
         lines for the outcome dialog, or None after a hardware error (record["error"])."""
+        before = None
+        if self.vision is not None:
+            before = await self._metrics_before(await self._run(self.io.snapshot))
         try:
             if isinstance(action, AxisMove):
                 record["readback"] = await self._run(
@@ -399,7 +419,8 @@ class CommissioningSession:
         after = await self._run(self.io.snapshot)
         record["after"] = _positions(after)
         lines = [f"Readback: {_fmt_after(action, after, self.config)}"]
-        vision = await self._observe_after(f"{step}_{_label(action)}", after)
+        vision = await self._observe_after(f"{step}_{_label(action)}", after, before,
+                                           settle=True)
         if vision is not None:
             record["vision"] = vision
             lines.append(summary_line(vision))
@@ -482,6 +503,150 @@ class CommissioningSession:
         self.journal.write("move", **record)
         return record
 
+    async def rotation_sweep(self, step: str, start: float, stop: float,
+                             step_deg: float = 0.5, overtravel_deg: float = 0.5,
+                             target_dy_px: float = 0.0, rationale: str = "") -> dict[str, Any]:
+        """Parked ll_rot calibration sweep with ONE approval and ONE verdict.
+
+        Ron, 2026-12-17: the dock edge reading depends on the direction ll_rot last moved
+        (up to ~1.3 px at the same readback), so the rotation check always sweeps, from
+        one side: first an overtravel move to ``start`` minus ``overtravel_deg`` in the
+        sweep direction, then every point from ``start`` to ``stop``. Each move is
+        interlock-checked on fresh readings (grabber parked), read back and observed once
+        the image has settled. Returns the table (readback, settled edge, dy_px against
+        the face reference), where dy crosses ``target_dy_px`` and the closest point.
+        Ends at the last point; going to the chosen angle is a separate move, approached
+        from the same side.
+        """
+        if step not in self.config.sweep_steps:
+            raise ValueError(f"rotation sweeps are for {sorted(self.config.sweep_steps)}")
+        if self.vision is None:
+            raise ValueError("a rotation sweep needs the Load Lock Cam")
+        if step_deg <= 0 or overtravel_deg < 0:
+            raise ValueError("step_deg must be > 0 and overtravel_deg >= 0")
+        if start == stop:
+            raise ValueError("start and stop must differ")
+        direction = 1.0 if stop > start else -1.0
+        n = int(abs(stop - start) / step_deg + 1e-9)
+        points = [round(start + direction * k * step_deg, 4) for k in range(n + 1)]
+        if abs(points[-1] - stop) > 1e-6:
+            points.append(float(stop))
+        pre = round(start - direction * overtravel_deg, 4)
+        targets = ([("overtravel", pre)] if overtravel_deg > 0 else []) + \
+            [("point", t) for t in points]
+        if len(targets) > MAX_SEQUENCE:
+            raise ValueError(f"{len(targets)} moves; at most {MAX_SEQUENCE} per sweep "
+                             "(larger step_deg or a narrower range)")
+        side = "negative" if direction > 0 else "positive"
+
+        async with self._lock:
+            first = AxisMove("ll_rot", targets[0][1])
+            gate_record = self._new_record(step, first, rationale, f"1/{len(targets)}")
+            step_info = self._gate(gate_record, step, first)
+            if step_info is None:
+                return {"decision": "refused", "violations": gate_record["violations"]}
+            before = await self._run(self.io.snapshot)
+            problem = _not_parked(before, self.config)
+            verdict = check(first, before, self.config)
+            if problem or not verdict.allowed:
+                violations = ([problem] if problem else []) + list(verdict.violations)
+                gate_record.update(before=_positions(before), decision="refused",
+                                   violations=violations, approval="sweep")
+                self.journal.write("move", **gate_record)
+                return {"decision": "refused", "violations": violations}
+
+            lines = [
+                f"Dock rotation {before.positions.get('ll_rot'):.3f} → "
+                + (f"{pre:.3f} (overtravel), then " if overtravel_deg > 0 else "")
+                + f"{points[0]:.3f} … {points[-1]:.3f} in {step_deg:g}° steps "
+                  f"({len(points)} points, all approached from the {side} side)",
+                "Grabber stays parked; each point is observed once the image has settled.",
+                "Each move is still checked against the interlocks on fresh readings; the "
+                "sweep stops at the first refusal, error, missed target, camera failure or "
+                "if the grabber leaves park. One verdict at the end.",
+            ]
+            if rationale:
+                lines.append(f"Why: {rationale}")
+            answer = await self.approver.ask(
+                ApprovalRequest(kind="move", title=f"Rotation sweep: {len(targets)} moves "
+                                "(one approval)", step=f"{step_info.title} ({step})",
+                                lines=tuple(lines), expect=step_info.expect,
+                                warnings=verdict.warnings),
+                self.config.approval_timeout_s)
+            if not answer.approved:
+                gate_record.update(before=_positions(before), decision=answer.decision,
+                                   feedback=answer.feedback, approval="sweep")
+                self.journal.write("move", **gate_record)
+                return {"decision": answer.decision, "feedback": answer.feedback}
+
+            records: list[dict[str, Any]] = []
+            table: list[dict[str, Any]] = []
+            reason: str | None = None
+            for i, (kind, target) in enumerate(targets):
+                action = AxisMove("ll_rot", target)
+                record = self._new_record(step, action, f"rotation sweep {kind}",
+                                          f"{i + 1}/{len(targets)}")
+                record["approval"] = "sweep"
+                state = await self._run(self.io.snapshot)
+                record["before"] = _positions(state)
+                problem = _not_parked(state, self.config)
+                v = check(action, state, self.config)
+                record["warnings"] = list(v.warnings)
+                if problem or not v.allowed:
+                    record["decision"] = "refused"
+                    record["violations"] = ([problem] if problem else []) + list(v.violations)
+                else:
+                    record["decision"] = "approved"
+                    if i == 0:
+                        record["feedback"] = answer.feedback
+                    await self._execute(record, step, action)
+                records.append(record)
+                reason = stop_reason(record, need_outcome=False)
+                obs = record.get("vision") or {}
+                if reason is None and "error" in obs:
+                    reason = f"camera unavailable: {obs['error']}"
+                if reason is None and not obs.get("dock", {}).get("over_axis"):
+                    reason = "camera: the dock is not over the grabber axis"
+                table.append(_sweep_row(kind, record, obs))
+                if reason:
+                    break
+
+            analysis = _sweep_analysis([r for r in table if r["kind"] == "point"],
+                                       target_dy_px)
+            executed = [r for r in records
+                        if r.get("decision") == "approved" and not r.get("error")]
+            outcome = None
+            if executed:
+                out_lines = [_fmt_row(r) for r in table]
+                if reason:
+                    out_lines.append(f"Sweep STOPPED: {reason}")
+                out_lines.append(_fmt_analysis(analysis, target_dy_px))
+                v_answer = await self.approver.ask(
+                    ApprovalRequest(kind="outcome",
+                                    title=f"Did the sweep go as expected? "
+                                          f"({len(executed)}/{len(targets)} moves ran)",
+                                    step=f"{step_info.title} ({step})",
+                                    lines=tuple(out_lines), expect=step_info.expect),
+                    self.config.approval_timeout_s)
+                outcome = v_answer.decision
+                for r in executed:
+                    r["outcome"] = outcome
+                executed[-1]["outcome_feedback"] = v_answer.feedback
+                if reason is None and outcome != "ok":
+                    reason = f"operator outcome: {outcome}"
+            for r in records:
+                self.journal.write("move", **r)
+            summary = {
+                "step": step, "approach_from": side, "direction": direction,
+                "start": start, "stop": stop, "step_deg": step_deg,
+                "overtravel_deg": overtravel_deg, "target_dy_px": target_dy_px,
+                "completed": sum(1 for r in records if stop_reason(r) is None),
+                "total": len(targets), "stop_reason": reason, "outcome": outcome,
+                "table": table, **analysis,
+            }
+            self.journal.write("rotation_sweep", **summary)
+            return {**summary, "results": records}
+
     async def teach(self, step: str, key: str, value: Any, note: str = "") -> dict[str, Any]:
         async with self._lock:
             answer = await self.approver.ask(
@@ -543,6 +708,71 @@ def _on_park_stop(action: Action, state: MachineState, config: ExchangeConfig) -
         and final <= config.limits.grabber_clearance_mm
         and action.target <= final + config.axes["grabber_z"].tolerance
     )
+
+
+def _not_parked(state: MachineState, config: ExchangeConfig) -> str | None:
+    z = state.positions.get("grabber_z")
+    if state.flags.get("grabber_parked") is not True or z is None \
+            or z > config.limits.grabber_clearance_mm:
+        return f"a rotation sweep needs the grabber parked (grabber Z {z}, parked switch " \
+               f"{state.flags.get('grabber_parked')})"
+    return None
+
+
+def _sweep_row(kind: str, record: dict[str, Any], obs: dict[str, Any]) -> dict[str, Any]:
+    settle = obs.get("settle", {})
+    rot = obs.get("rotation") or {}
+    edge = settle.get("edge_mean", obs.get("dock", {}).get("edge_y"))
+    row: dict[str, Any] = {
+        "kind": kind, "target": record["action"]["target"],
+        "readback": (record.get("after") or {}).get("positions", {}).get("ll_rot"),
+        "edge_y": None if edge is None else round(float(edge), 3),
+        "settled": settle.get("settled"), "settle_s": settle.get("seconds"),
+    }
+    if edge is not None and "ref_dock_y" in rot:
+        row["dy_px"] = round(float(edge) - float(rot["ref_dock_y"]), 2)
+        row["face"] = rot.get("face")
+    if record.get("decision") != "approved" or record.get("error"):
+        row["not_run"] = record.get("error") or "; ".join(record.get("violations", []))
+    return row
+
+
+def _sweep_analysis(rows: list[dict[str, Any]], target: float) -> dict[str, Any]:
+    pts = [(r["readback"], r["dy_px"]) for r in rows
+           if r.get("dy_px") is not None and r.get("readback") is not None
+           and r.get("settled") is not False]
+    crossings = [round(pts[0][0], 3)] if pts and pts[0][1] == target else []
+    for (a0, y0), (a1, y1) in zip(pts, pts[1:]):
+        if y1 == target:  # a point exactly on target counts once
+            crossings.append(round(a1, 3))
+        elif (y0 - target) * (y1 - target) < 0:
+            crossings.append(round(a0 + (target - y0) * (a1 - a0) / (y1 - y0), 3))
+    out: dict[str, Any] = {"crossings": crossings}
+    if pts:
+        a, y = min(pts, key=lambda p: abs(p[1] - target))
+        out["closest"] = {"readback": a, "dy_px": y}
+    unsettled = [r["target"] for r in rows if r.get("settled") is False]
+    if unsettled:
+        out["unsettled_points"] = unsettled
+    return out
+
+
+def _fmt_row(r: dict[str, Any]) -> str:
+    rb = "—" if r.get("readback") is None else f"{r['readback']:.3f}"
+    dy = "—" if r.get("dy_px") is None else f"{r['dy_px']:+.2f} px"
+    extra = "" if r.get("settled") is not False else " (NOT settled)"
+    if r.get("not_run"):
+        extra += f" not run: {r['not_run']}"
+    return f"{r['kind']}: ll_rot {rb} → edge {dy}" + extra
+
+
+def _fmt_analysis(a: dict[str, Any], target: float) -> str:
+    cr = ", ".join(f"{c:.3f}" for c in a.get("crossings", [])) or "none"
+    close = a.get("closest")
+    txt = f"dy = {target:+.2f} px crossed at ll_rot {cr}"
+    if close:
+        txt += f"; closest point {close['readback']:.3f} ({close['dy_px']:+.2f} px)"
+    return txt
 
 
 def _label(action: Action) -> str:

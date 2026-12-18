@@ -55,8 +55,22 @@ def test_tool_names():
     assert set(_tools(_Session())) == {
         "exchange_preflight", "exchange_status", "exchange_procedure", "exchange_propose_move",
         "exchange_propose_sequence", "exchange_propose_command", "exchange_observe",
-        "exchange_teach", "exchange_remark", "exchange_trust_report",
+        "exchange_teach", "exchange_remark", "exchange_trust_report", "exchange_rotation_sweep",
     }
+
+
+def test_rotation_sweep_tool_passes_its_arguments():
+    s = _Session()
+
+    async def rotation_sweep(*args):
+        s.calls.append(("sweep", *args))
+        return {"table": []}
+
+    s.rotation_sweep = rotation_sweep
+    out = asyncio.run(_tools(s)["exchange_rotation_sweep"].handler(
+        {"step": "check_rotation", "start": -270.2, "stop": -267.7, "target_dy_px": 0.45}))
+    assert not out["is_error"]
+    assert s.calls == [("sweep", "check_rotation", -270.2, -267.7, 0.5, 0.5, 0.45, "")]
 
 
 def test_propose_move_and_command_build_actions():

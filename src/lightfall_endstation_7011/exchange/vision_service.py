@@ -148,13 +148,16 @@ class VisionService:
 
     def _capture(self, label: str) -> tuple[np.ndarray, str]:
         jpeg = self.camera.grab_jpeg()
+        return self.prepare(jpeg), self._save_frame(jpeg, label)
+
+    def _save_frame(self, jpeg: bytes, label: str) -> str:
         stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
         day = self.data_dir / "frames" / time.strftime("%Y-%m-%d")
         day.mkdir(parents=True, exist_ok=True)
         safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in label)[:60]
         path = day / f"{stamp}_{safe}.jpg"
         path.write_bytes(jpeg)
-        return self.prepare(jpeg), str(path)
+        return str(path)
 
     def _record(self, obs: dict[str, Any]) -> None:
         log = self.data_dir / "observations.jsonl"
@@ -224,6 +227,132 @@ class VisionService:
         obs.update(t=time.time(), frame=path, label=label)
         self._record(obs)
         return obs
+
+    def metrics_now(self, state: MachineState) -> dict[str, float]:
+        """The settle metrics of one frame, not saved (the "before" of a move)."""
+        jpeg = self.camera.grab_jpeg()
+        return settle_metrics(analyse(self.prepare(jpeg), state, self.store, self.geometry,
+                                      state.flags.get("gripper_open_cmd"),
+                                      parked_mm=self.clearance_mm))
+
+    def observe_settled(self, state: MachineState, label: str = "observe",
+                        gripper_cmd_open: bool | None = None,
+                        before: dict[str, float] | None = None,
+                        spec: "SettleSpec | None" = None,
+                        clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
+        """Observe once the image has settled after a move, judged from the frames.
+
+        Polls the camera, skipping repeated frames (the BCS server hands out the latest
+        frame, which can be the same one twice). Settled when the last
+        ``spec.stable_frames`` new frames agree within the metric tolerances (dock edge,
+        prong x, grabber height from the image) and either the reading has moved away
+        from ``before`` (the pre-move frame) or ``spec.quiet_s`` has passed: a lagging
+        camera keeps showing the pre-move image, which also looks stable. The last frame
+        is analysed, saved and returned with ``settle`` (settled, reason, seconds, frames,
+        trace, edge_mean over the stable frames).
+        """
+        spec = spec or SettleSpec()
+        if gripper_cmd_open is None:
+            gripper_cmd_open = state.flags.get("gripper_open_cmd")
+        t0 = clock()
+        last_jpeg: bytes | None = None
+        frames: list[tuple[float, dict[str, float], bytes, dict[str, Any]]] = []
+        grabs = 0
+        changed = before is None
+        settled, reason = False, "timeout"
+        while True:
+            jpeg = self.camera.grab_jpeg()
+            grabs += 1
+            now = clock() - t0
+            if jpeg != last_jpeg:
+                last_jpeg = jpeg
+                obs = analyse(self.prepare(jpeg), state, self.store, self.geometry,
+                              gripper_cmd_open, parked_mm=self.clearance_mm)
+                m = settle_metrics(obs)
+                frames.append((now, m, jpeg, obs))
+                if before is not None and _differs(m, before):
+                    changed = True
+            recent = frames[-spec.stable_frames:]
+            if len(recent) == spec.stable_frames and _agree([f[1] for f in recent]):
+                if changed:
+                    settled = True
+                    reason = ("stable" if before is None
+                              else "changed since the pre-move frame, then stable")
+                elif now >= spec.quiet_s:
+                    settled, reason = True, (
+                        f"no change from the pre-move frame for {spec.quiet_s:g} s")
+                if settled:
+                    break
+            if now >= spec.timeout_s:
+                break
+            sleep(spec.poll_s)
+
+        t_last, _, jpeg, obs = frames[-1]
+        stable = [f[1] for f in frames[-spec.stable_frames:]]
+        edges = [m["edge_y"] for m in stable if "edge_y" in m]
+        settle: dict[str, Any] = {
+            "settled": settled, "reason": reason, "seconds": round(clock() - t0, 2),
+            "grabs": grabs, "new_frames": len(frames),
+            "trace": [{"t": round(t, 2), **{k: round(v, 3) for k, v in m.items()}}
+                      for t, m, _, _ in frames[-12:]],
+        }
+        if before is not None:
+            settle["before"] = {k: round(v, 3) for k, v in before.items()}
+        if edges and len(edges) == len(stable):
+            settle["edge_mean"] = round(float(np.mean(edges)), 3)
+        if not settled:
+            obs.setdefault("warnings", []).append(
+                f"image did not settle within {spec.timeout_s:g} s: the numbers may be "
+                "from a frame taken while (or before) the axis moved")
+        obs["settle"] = settle
+        obs.update(t=time.time(), frame=self._save_frame(jpeg, label), label=label)
+        self._record(obs)
+        return obs
+
+
+@dataclass(frozen=True)
+class SettleSpec:
+    """When a post-move image counts as settled (Ron, 2026-12-17: "make the settling
+    time based on observation"). The frame attached to a move used to be grabbed right
+    after the readback and showed the pre-move dock (the camera lags the motion)."""
+
+    poll_s: float = 0.25
+    stable_frames: int = 3
+    quiet_s: float = 5.0      # unchanged since the pre-move frame: accept after this
+    timeout_s: float = 20.0
+
+
+# Spread allowed among the stable frames, per metric (edge noise ≈0.1 px; prong x and the
+# image grabber height are noisier). A move "changed" a metric when it differs from the
+# pre-move frame by more than twice this.
+SETTLE_TOL = {"edge_y": 0.2, "prong_x": 1.0, "z_image": 0.15}
+
+
+def settle_metrics(obs: dict[str, Any]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    edge = obs.get("dock", {}).get("edge_y")
+    if edge is not None:
+        out["edge_y"] = float(edge)
+    px = obs.get("gripper", {}).get("prong_x")
+    if px is not None:
+        out["prong_x"] = float(px)
+    zi = obs.get("grabber", {}).get("z_image")
+    if zi is not None:
+        out["z_image"] = float(zi)
+    return out
+
+
+def _agree(ms: list[dict[str, float]]) -> bool:
+    keys = set(ms[0])
+    if any(set(m) != keys for m in ms):
+        return False  # something came into or left view: still moving
+    return all(max(m[k] for m in ms) - min(m[k] for m in ms) <= SETTLE_TOL[k] for k in keys)
+
+
+def _differs(m: dict[str, float], before: dict[str, float]) -> bool:
+    if set(m) != set(before):
+        return True
+    return any(abs(m[k] - before[k]) > 2 * SETTLE_TOL[k] for k in m)
 
 
 def analyse(img: np.ndarray, state: MachineState, store: VisionStore,

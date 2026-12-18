@@ -223,6 +223,48 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             return error(f"sequence failed: {exc}")
 
     @tool(
+        name="exchange_rotation_sweep",
+        description=(
+            "Parked ll_rot calibration sweep for the rotation check (steps check_rotation, "
+            "ret_check_rotation) with ONE approval and ONE verdict. First an overtravel move "
+            "to start - overtravel_deg (in the sweep direction), then every point from start "
+            "to stop in step_deg steps, so all points are approached from the same side (the "
+            "dock edge reading depends on the direction ll_rot last moved). Each move is "
+            "interlock-checked on fresh readings, needs the grabber parked, is read back and "
+            "observed once the image has settled (judged from the frames). Returns the "
+            "table (readback, settled edge, dy_px vs the face reference), the readbacks "
+            "where dy crosses target_dy_px, and the closest point. Ends at the last point: "
+            "going to the chosen angle is a separate move, approached from the same side "
+            "(approach_from). At most 20 moves."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "step": {"type": "string", "enum": ["check_rotation", "ret_check_rotation"]},
+                "start": {"type": "number", "description": "first sweep point (ll_rot readback)"},
+                "stop": {"type": "number", "description": "last sweep point"},
+                "step_deg": {"type": "number", "description": "default 0.5"},
+                "overtravel_deg": {"type": "number", "description": "default 0.5"},
+                "target_dy_px": {"type": "number",
+                                 "description": ("dy to look for; default 0 (about +0.45 "
+                                                 "with a peg in the hole, 2026-12-17)")},
+                "rationale": {"type": "string"},
+            },
+            "required": ["step", "start", "stop"],
+        },
+    )
+    async def exchange_rotation_sweep(args: dict) -> dict[str, Any]:
+        try:
+            return result(await get_session().rotation_sweep(
+                str(args["step"]), float(args["start"]), float(args["stop"]),
+                float(args.get("step_deg", 0.5)), float(args.get("overtravel_deg", 0.5)),
+                float(args.get("target_dy_px", 0.0)), str(args.get("rationale", ""))))
+        except ValueError as exc:
+            return error(f"bad sweep: {exc}")
+        except Exception as exc:  # noqa: BLE001
+            return error(f"sweep failed: {exc}")
+
+    @tool(
         name="exchange_propose_command",
         description=(
             "Propose ONE EPS command: gripper_open, gripper_close, gate_open, gate_close. "
@@ -352,7 +394,8 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
         return result(get_session().report())
 
     return [exchange_preflight, exchange_status, exchange_procedure, exchange_propose_move,
-            exchange_propose_sequence, exchange_propose_command, exchange_observe,
+            exchange_propose_sequence, exchange_rotation_sweep, exchange_propose_command,
+            exchange_observe,
             exchange_teach, exchange_remark, exchange_trust_report]
 
 

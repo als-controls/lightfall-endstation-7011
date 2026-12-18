@@ -39,13 +39,15 @@ CHECK_ROTATION = Step(
     "check_rotation", "ll", "Check the dock rotation from the image",
     "ll_rot readbacks can be offset; the peg must point straight down at the grabber.",
     ("grabber parked, dock over the axis at the face exchange angle",
-     "exchange_observe: rotation[face] (dock edge vs the reference taught at the "
-     "known-good angle): dy_px, est_offset_deg",
-     "if it is off: small ll_rot moves (grabber parked) until dy_px is within noise "
-     "(about ±0.4 px); if outside the calibrated range, a parked sweep in 0.5 deg steps "
-     "first"),
-    "Dock edge back at the reference height (|dy| ≲ 0.4 px); the operator agrees the peg "
-    "points straight down (ideally from a second view).",
+     "ALWAYS a parked calibration sweep (exchange_rotation_sweep, one approval): "
+     "overtravel, then 0.5 deg steps over ~±1.5 deg, every point approached from the same "
+     "side, settled image at each (Ron, 2026-12-17: the edge reading depends on the "
+     "direction ll_rot last moved)",
+     "pick the readback where dy crosses the target (≈+0.45 px with a peg in the hole, 0 "
+     "without), then go there approached from the sweep's side (overtravel move first "
+     "if needed) and confirm with exchange_observe"),
+    "Dock edge at the target height when approached from the sweep's side; the operator "
+    "agrees the peg points straight down (ideally from a second view).",
     "Camera-only once the edge-vs-angle curve is calibrated over the offsets in use; "
     "evidence from this step decides whether a rotation error can be found without a "
     "collision.",

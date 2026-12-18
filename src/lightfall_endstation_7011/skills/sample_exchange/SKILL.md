@@ -105,6 +105,13 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   `gripper_open`, `gripper_closed`, `dock_clear`) that end it as *reached*. Use queues
   for runs of small, similar steps (approach, extraction, insertion), not to skip
   thinking: read every result before the next queue.
+- `exchange_rotation_sweep`: the parked ll_rot calibration sweep of the rotation check,
+  one approval and one verdict (see Rotation check).
+- Every executed move is followed by a camera observation of the **settled** image:
+  the tool polls new frames until the readings (dock edge, prong, grabber height) agree
+  across 3 frames after moving away from the pre-move frame, or stay unchanged for 5 s
+  (a lagging camera keeps showing the pre-move image). `vision.settle` has the trace,
+  the time taken and `edge_mean`; `settled: false` means the numbers may be stale.
 - `exchange_observe`: grab a Load Lock Cam frame and measure (see Camera guidance).
   `set_baseline` teaches the dock rest position (grabber parked); `teach_template`
   saves a hole alignment template; `teach_rotation_ref` (e.g. `face_a`) saves the dock
@@ -180,26 +187,28 @@ Steps `check_rotation` (load_from_ll, after `rotate_to_exchange`) and
 `ret_check_rotation` (return_to_ll, after `ret_dock_to_hole`). The `ll_rot` readback
 can be offset (the operator may change it on purpose to test this), so judge rotation
 from the image, never from the readback:
-1. Grabber parked, dock over the axis at the face's exchange angle. `exchange_observe`
-   returns `rotation` when a reference exists for the face: `dy_px` (dock edge vs the
-   reference; positive = edge lower in the image), `readback_delta_deg`,
-   `est_offset_deg` and `suggest_ll_rot` (provisional), or a `note` when the edge is
-   outside the calibrated range.
-2. `within_noise` (|dy| ≤ 0.4 px, about 0.1° near the good angle): rotation matches the
-   reference. Say so and also ask the operator.
-3. Otherwise propose small `ll_rot` moves (grabber parked) toward `suggest_ll_rot`,
-   observing after each, until `dy_px` is within noise. With no estimate, or when a move
-   does not change `dy_px` as expected, map the curve first: a parked sweep in 0.5°
-   steps over a few degrees either side, one observation per step. Report the table
-   (readback, dy_px) to the operator. The curve may be flat or turn over towards
-   -270, so one reading can match two angles. The sweep tells them apart.
+1. Grabber parked, dock over the axis at the face's exchange angle.
+2. **Always sweep** (Ron, 2026-12-17): `exchange_rotation_sweep` (one approval, one
+   verdict), e.g. `start` -270.2, `stop` -267.7 around the expected angle, `step_deg`
+   0.5, `overtravel_deg` 0.5. It moves past `start` first, so every point is approached
+   from the same side, and observes each point once the image has settled. Use
+   `target_dy_px` ≈ +0.45 with a peg in the hole (0 without; the peg shifts the edge by
+   ≈0.35–0.5 px). Report the table (readback, dy_px), `crossings` and `closest`.
+   Why: on 2026-12-17 the same readback read +0.90 or +2.17 px depending on the
+   direction ll_rot last moved (backlash, dock settling or camera lag), so single
+   readings matched two angles 1° apart, and a 1° error collided on 2026-12-17.
+3. Go to the chosen crossing **approached from the sweep's side** (`approach_from`):
+   if it lies behind the last point, first an overtravel move past it, then the move
+   onto it. Confirm with `exchange_observe` that dy is at the target.
 4. Before any climb, the operator confirms the peg points straight down, ideally from a
    second view. Record the camera estimate and the operator's verdict side by side
-   (`exchange_remark`): this run is the first independent test of the rotation reading.
+   (`exchange_remark`).
 The calibration is three points from 2026-12-17 (face A: -270 → +5.26 px,
 -269.05 → +4.18 px, -268.06 → 0, against the reference seeded at -268.06). It has not
 been tested on independent data and nothing is known for positive offsets. After a
 sweep, the curve in `vision_service.ROTATION_CURVES` should be re-derived (code change).
+The `est_offset_deg`/`suggest_ll_rot` of a single observation ignore the approach
+direction: use them as hints only; the sweep decides.
 If the reference itself is in doubt, re-teach it with `teach_rotation_ref` only after
 the grabber has actually passed the flange at that angle.
 

@@ -179,6 +179,13 @@ BATCH_APPROVAL_STEPS: frozenset[str] = frozenset(
      "ret_insert"})
 
 
+# Steps whose parked ll_rot calibration sweep runs with one approval and one verdict
+# (exchange_rotation_sweep). Ron, 2026-12-17, after the edge reading turned out to depend
+# on the direction ll_rot last moved: "we should always do the sweep then ... We should
+# have a promoted sweep action that does one approval for a calibration sweep."
+SWEEP_STEPS: frozenset[str] = frozenset({"check_rotation", "ret_check_rotation"})
+
+
 @dataclass(frozen=True)
 class ExchangeConfig:
     axes: dict[str, Axis] = field(default_factory=lambda: dict(AXES))
@@ -192,6 +199,7 @@ class ExchangeConfig:
     # Lightfall launch via MANUAL_COMMANDS_ENV; empty by default. Added 2026-12-17 (Ron).
     manual_commands: frozenset[str] = frozenset()
     batch_approval_steps: frozenset[str] = BATCH_APPROVAL_STEPS
+    sweep_steps: frozenset[str] = SWEEP_STEPS
 
 
 MANUAL_COMMANDS_ENV = "LIGHTFALL_EXCHANGE_MANUAL_COMMANDS"
