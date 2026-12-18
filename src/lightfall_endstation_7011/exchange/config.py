@@ -86,10 +86,22 @@ class SlotHint:
 # Frames: LL Z and grabber Z were re-zeroed at their lower limits on 2026-04-08 (LL Z
 # limit -22.7 -> 0, grabber limit +8.46 -> 0); earlier values are in other frames. The
 # gripper and the LL dock were replaced (larger chamfers) on 2026-10-20.
+# 2026-12-17/18: the LL Z frame had drifted ~-11.5 mm from the log (hole 1 pin-engaged at
+# 120.544; template face_a.hole1 aligns it to ~0.01 mm). Hole 2 was found by eye in the
+# slot view (Ron) at 133.144 and confirmed by the first hole-2 insertion (template
+# face_a.hole2 taught pin-engaged): pitch 12.60 mm, which the log centres also show
+# (132.0 -> 144.6). The ranges below are the log's, in the old frame.
+HOLE_PITCH_MM = 12.60
 SLOT_HINTS: dict[int, SlotHint] = {
-    1: SlotHint(1, "A", 132.0, (128.7, 132.5), "19 transfers 2026-04..10; 132.0 on 2026-10-20"),
-    2: SlotHint(2, "A", 144.6, (144.5, 146.6), "4 transfers 2026-05..10; 144.6 on 2026-10-20"),
-    3: SlotHint(3, "A", 158.7, (157.7, 161.0), "5 transfers 2026-04..07"),
+    1: SlotHint(1, "A", 120.544, (128.7, 132.5),
+                "pin-engaged 2026-12-17/18 (4 transfers); log range 2026-04..10 is in the "
+                "old frame (132.0 on 2026-10-20)"),
+    2: SlotHint(2, "A", 133.144, (144.5, 146.6),
+                "pin-engaged 2026-12-18 (first insertion, by-eye slot view, Ron); log range "
+                "2026-05..10 is in the old frame (144.6 on 2026-10-20)"),
+    3: SlotHint(3, "A", 145.744, (157.7, 161.0),
+                "pitch estimate from hole 2 (+12.60), BEYOND the 140 ll_z soft limit; log "
+                "range 2026-04..07 in the old frame"),
     4: SlotHint(4, "B", 139.5, None, "2024-12/2025-04 only (139.0-140.0), older frame"),
     5: SlotHint(5, "B", None, None, "never logged"),
 }
@@ -102,6 +114,15 @@ SLOT_HINTS: dict[int, SlotHint] = {
 # seen at 0/-90/-180; confirm each by eye on first use. The interlocks only allow the
 # grabber to rise out of park at one of these angles (mod 360).
 FACE_EXCHANGE_ANGLES: dict[str, float] = {"A": -270.0, "B": -180.0}
+
+# ll_rot backlash (2026-12-17/18, from the dock edge in cam-LL): a reversal of up to ~1.2
+# deg barely turns the dock (-267.70 -> -268.98 moved the edge 0.12 px; the sweep slope is
+# ~2.2 px/deg). The dock also turns within this play when ll_z travels or an insertion
+# pushes it (parked residual +0.10..+0.14 mm, -1.4..-1.6 px). A final ll_rot approach must
+# therefore start at least LL_ROT_MIN_OVERTRAVEL_DEG beyond the target on the approach
+# side, and a climb must follow a fresh approach, not an old position.
+LL_ROT_BACKLASH_DEG = 1.2
+LL_ROT_MIN_OVERTRAVEL_DEG = 1.5
 
 # Chamber-side exchange pose from the same sheet, transfers since 2026-04-08 (Ron,
 # 2026-12-10: use the log values, so theta is 186-188, not a nominal 180). Search

@@ -40,12 +40,16 @@ CHECK_ROTATION = Step(
     "ll_rot readbacks can be offset; the peg must point straight down at the grabber.",
     ("grabber parked, dock over the axis at the face exchange angle",
      "ALWAYS a parked calibration sweep (exchange_rotation_sweep, one approval): "
-     "overtravel, then 0.5 deg steps over ~±1.5 deg, every point approached from the same "
-     "side, settled image at each (Ron, 2026-12-17: the edge reading depends on the "
-     "direction ll_rot last moved)",
-     "pick the readback where dy crosses the target (≈+0.45 px with a peg in the hole, 0 "
-     "without), then go there approached from the sweep's side (overtravel move first "
-     "if needed) and confirm with exchange_observe"),
+     "overtravel ≥1.5 deg (the ll_rot backlash is ~1.2 deg), then 0.5 deg steps over "
+     "~±1.5 deg, every point approached from the same side, settled image at each (Ron, "
+     "2026-12-17: the edge reading depends on the direction ll_rot last moved); dy is "
+     "against the rotation reference of THIS hole (per-hole references; the edge is not "
+     "parallel to the LL Z travel)",
+     "end at the angle with finish_at (\"crossing\", or the angle proven for this hole), "
+     "which approaches it from the sweep's side with ≥1.5 deg overtravel; never a single "
+     "0.5 deg overtravel by hand (2026-12-18: that left the dock 0.6 deg short)",
+     "the climb must follow this approach directly: long ll_z moves and insertion pushes "
+     "turn the dock within the backlash"),
     "Dock edge at the target height when approached from the sweep's side; the operator "
     "agrees the peg points straight down (ideally from a second view).",
     "Camera-only once the edge-vs-angle curve is calibrated over the offsets in use; "
@@ -65,7 +69,8 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "dock_to_hole", "ll", "Bring the dock over the grabber",
         "Move the dock from the clear position to near the target hole, grabber parked.",
-        ("ll_z from the clear position toward the hole hint (hole 1: ~120.5 on 2026-12-17), "
+        ("ll_z from the clear position toward the hole hint (hole 1: 120.544, hole 2: "
+         "133.144 on 2026-12-18; pitch 12.60 mm), "
          "≤15 mm moves (one approval per queue: approval=\"per_step\")",),
         "Dock over the grabber axis; nothing touches (grabber parked).",
         "Long, clear moves under the interlocks; promoted to one approval per step "
@@ -102,7 +107,9 @@ LOAD_FROM_LL: tuple[Step, ...] = (
         ("grabber_rot to the sample's chamber orientation, chosen by the operator (set "
          "while parked; it is carried unchanged to the chamber)",
          "grabber_z -> 23 mm (fast)",
-         "grabber_z up in ≤2 mm steps to the grab height (hole 1: 30.35 on 2026-12-17)"),
+         "grabber_z up in ≤2 mm steps as a guarded queue with stop_when seated; the seat "
+         "is where the camera says seated, NOT a fixed height (30.35 on 2026-12-17, 30.00 "
+         "at holes 1 and 2 on 2026-12-18; going on to 30.35 then pushed the dock +0.30 mm)"),
         "Prongs straddle the flange; the dock lifts slightly on contact (about 0.1 mm).",
         "Deflection tracking gives contact and seating (exchange.vision.deflection); "
         "needs the cam-LL deflection ROI and limits agreed here.",
@@ -170,8 +177,10 @@ RETURN_TO_LL: tuple[Step, ...] = (
     Step(
         "ret_dock_to_hole", "ll", "Bring the dock back over the grabber",
         "Put the target hole above the peg with the grabber parked.",
-        ("ll_z from the clear position toward the hole (hole 1: 120.5 on 2026-12-17), "
-         "≤15 mm moves; ll_rot stays at the face's exchange angle (face A -268.06)",
+        ("ll_z from the clear position toward the hole (hole 1: 120.544, hole 2: 133.144 "
+         "on 2026-12-18), ≤15 mm moves; ll_rot stays at the face's exchange angle (face A "
+         "readback -268.487 since Ron's 2026-12-18 offset), but the ll_z travel can turn "
+         "the dock within the backlash: the rotation check re-approaches it",
          "exchange_observe set_baseline=true once there (grabber parked): the deflection "
          "reference for this pose"),
         "Dock over the axis; the pin tip ~5.8 mm below the dock underside.",
@@ -192,7 +201,10 @@ RETURN_TO_LL: tuple[Step, ...] = (
         "Seat the peg without bending the dock.",
         ("grabber_z up to ~8.5 mm (pin tip still below the dock)",
          "then ≤2 mm steps (smaller near the end) as a guarded queue: "
-         "max_deflection_mm, max_deflection_step_mm; watch peg.pin_out_mm fall to 0"),
+         "max_deflection_mm, max_deflection_step_mm; watch peg.pin_out_mm fall to 0",
+         "the friction plateau varies between runs (+0.23 to +0.38 mm on 2026-12-17/18): "
+         "allow max_deflection_mm ~0.5 until seated, then seat-push in 0.05 mm steps with "
+         "max_deflection_mm ≈ plateau + 0.05"),
         "The pin slides in (dock lifts slightly while it does); the flange ends against the "
         "washer stack (pin_out_mm ≈ 0).",
         "Guarded queue: deflection limits stop a jam; pin_out_mm gives progress and seating. "

@@ -15,9 +15,12 @@ Two things are taught and kept on disk:
   grabber axis, keyed e.g. ``face_a.hole1``. The best moment to teach one is while that
   hole's pin is engaged on the grabber (it is aligned by definition);
 - **rotation references**: the dock underside height with the grabber parked at the
-  ll_rot that is known to work for a face (keyed ``face_a``). The edge moves with
+  ll_rot that is known to work, per face and hole (keyed ``face_a`` / ``face_a.hole2``;
+  the reading uses the reference taught nearest the current LL Z). The edge moves with
   rotation, so its height against the reference is a rotation reading that does not
-  depend on the ll_rot readback (which may be offset).
+  depend on the ll_rot readback (which may be offset). The edge is not parallel to the
+  LL Z travel (face A reads ~1.15 px higher at hole 2 than at hole 1 at the same angle),
+  so a reference only applies near the LL Z it was taught at.
 
 :func:`check_guard` turns an observation into a reason to stop a queue.
 """
@@ -47,16 +50,21 @@ POSE_TOL = {"ll_z": 0.05, "ll_rot": 0.05}
 TEMPLATE_ROT_TOL = 5.0
 
 # Dock edge height vs rotation, relative to the known-good angle, for the rotation
-# estimate: (ll_rot - good, edge_y - reference edge_y) in (deg, px). PROVISIONAL, 3 points
-# from 2026-12-17 frames with nothing touching the dock and the camera fixed to 0.25 px,
-# against the seeded face_a reference (842.79 px, parked at -268.06 after the return):
-# -270 (848.05 px), -269.05 (846.97), -268.06 (the angle where the grabber passed hole 1's
-# flange; other frames there read +0.35/+0.38). Unknown outside this range (positive
-# offsets unmeasured, and the curve flattens towards -270, so it may turn over). Re-derive
-# from a parked sweep (procedure step check_rotation) after re-teaching the reference.
+# estimate: (ll_rot - good, edge_y - edge_y at the good angle) in (deg, px). Keyed by face
+# (the part of a reference key before the first "."). Face A: mean of the five parked
+# sweeps of 2026-12-17/18 (four at hole 1, one at hole 2; every point approached from the
+# negative side after an overtravel), each taken relative to its own reading at the pass
+# angle (readback -268.487, where the grabber passed both holes' flanges). Spread between
+# sweeps: 0.01 px within ±0.3 deg, 0.07-0.47 px further out (backlash/settling at the
+# -269.2..-269.7 points). Slope ~2.2 px/deg near the good angle. Re-derive after more
+# sweeps; unknown beyond -2.2/+0.8 deg.
 ROTATION_CURVES: dict[str, list[tuple[float, float]]] = {
-    "face_a": [(-1.94, 5.26), (-0.99, 4.18), (0.0, 0.0)],
+    "face_a": [(-2.215, 3.53), (-1.717, 2.90), (-1.212, 2.00), (-0.714, 1.33),
+               (-0.216, 0.47), (0.0, 0.0), (0.288, -0.62), (0.786, -1.73)],
 }
+# A rotation reference applies within this of the LL Z it was taught at (the edge height
+# changes along the dock: +1.15 px over the 12.6 mm from hole 1 to hole 2 on face A).
+ROTATION_REF_LLZ_TOL_MM = 1.0
 # Edge-height noise between frames at the same angle (0.36 px between the peg on the
 # grabber and the peg seated in its hole, 2026-12-17): below this the rotation is "on".
 ROTATION_NOISE_PX = 0.4
@@ -199,8 +207,11 @@ class VisionService:
                            note: str = "") -> dict[str, Any]:
         """Teach the dock edge height at the ll_rot known to work for ``face``.
 
-        Grabber parked (nothing may touch the dock) and the dock over the grabber axis.
-        Teach it at an angle the grabber has actually passed the flange at."""
+        ``face`` is the key, per hole where possible (``face_a.hole2``): the reading picks
+        the reference taught nearest the current LL Z. Grabber parked (nothing may touch
+        the dock) and the dock over the grabber axis. Teach it at an angle the grabber has
+        actually passed the flange at, approached from the sweep side with the ll_rot
+        backlash taken up (overtravel first), and say in ``note`` what was in the hole."""
         z = state.positions.get("grabber_z")
         if z is None or z > self.clearance_mm:
             raise ValueError(f"teach the rotation reference with the grabber parked (grabber Z {z})")
@@ -448,18 +459,28 @@ def rotation_reading(edge_y: float | None, over_axis: bool, pos: dict[str, Any],
     rot = pos.get("ll_rot")
     if edge_y is None or not over_axis or not refs or z is None or z > parked_mm or rot is None:
         return None
-    face, ref = min(refs.items(), key=lambda kv: abs(_angle_diff(rot, kv[1].ll_rot)))
-    readback_delta = _angle_diff(rot, ref.ll_rot)
-    if abs(readback_delta) > 30.0:
+    picked = _pick_rotation_ref(refs, rot, pos.get("ll_z"))
+    if picked is None:
         return None
+    face, ref, dz = picked
+    readback_delta = _angle_diff(rot, ref.ll_rot)
     dy = float(edge_y) - float(ref.dock_y)
     out: dict[str, Any] = {
         "face": face, "ref_ll_rot": round(ref.ll_rot, 3), "ref_dock_y": round(ref.dock_y, 2),
+        "ref_ll_z": round(ref.ll_z, 3),
         "dy_px": round(dy, 2), "dy_mm": round(dy / 14.5, 3),
         "readback_delta_deg": round(readback_delta, 3),
         "within_noise": bool(abs(dy) <= ROTATION_NOISE_PX),
     }
-    est = _invert_curve(curves.get(face), dy)
+    if dz is None or abs(dz) > ROTATION_REF_LLZ_TOL_MM:
+        out["ref_ll_z_mismatch"] = True
+        out["note"] = (
+            f"no rotation reference within {ROTATION_REF_LLZ_TOL_MM:g} mm of this LL Z "
+            f"(nearest: {face} at {ref.ll_z:.2f}); the dock edge is not parallel to the LL Z "
+            "travel, so dy is biased: sweep, and teach a reference for this hole "
+            "(teach_rotation_ref, e.g. face_a.hole2) once the grabber has passed its flange")
+        return out
+    est = _invert_curve(curves.get(face.split(".")[0]), dy)
     if abs(dy) <= ROTATION_NOISE_PX:
         out["est_offset_deg"] = 0.0
     elif est is not None:
@@ -471,6 +492,21 @@ def rotation_reading(edge_y: float | None, over_axis: bool, pos: dict[str, Any],
         out["suggest_ll_rot"] = round(float(rot) - out["est_offset_deg"], 2)
         out["provisional"] = True
     return out
+
+
+def _pick_rotation_ref(refs: dict[str, RotationRef], rot: float, ll_z: float | None,
+                       ) -> tuple[str, RotationRef, float | None] | None:
+    """The reference for this pose: same face (within 30 deg of its ll_rot), nearest in
+    LL Z. Returns (key, ref, ll_z difference or None) or None when no face is near."""
+    near = [(k, r) for k, r in refs.items() if abs(_angle_diff(rot, r.ll_rot)) <= 30.0]
+    if not near:
+        return None
+    if ll_z is None:
+        k, r = min(near, key=lambda kv: abs(_angle_diff(rot, kv[1].ll_rot)))
+        return k, r, None
+    k, r = min(near, key=lambda kv: (abs(float(ll_z) - kv[1].ll_z),
+                                     abs(_angle_diff(rot, kv[1].ll_rot))))
+    return k, r, float(ll_z) - r.ll_z
 
 
 def _invert_curve(curve: list[tuple[float, float]] | None, dy: float) -> float | None:
@@ -525,8 +561,11 @@ class GuardSpec:
 
     ``max_deflection_mm``: |dock deflection| beyond this stops (normal grabs reached
     +0.25 at the grip and -0.14 while pulling on 2026-12-17).
-    ``max_deflection_step_mm``: a change this big since the previous observation stops
-    (new contact or a snag: the wrong-angle collision was +0.15 in one step).
+    ``max_deflection_step_mm``: the dock moving this much further from its baseline since
+    the previous observation stops (new contact or a snag: the wrong-angle collision was
+    +0.15 in one step; a stuck pin drags it down). Movement back toward the baseline (the
+    dock relaxing when the grabber comes off the seat, -0.21 on 2026-12-18) does not
+    count; across zero only the part beyond zero does (+0.20 -> -0.15 is 0.15).
     ``max_grabber_error_mm``: image vs readback grabber height.
     ``stop_when``: conditions that end the queue as *reached*: "seated", "released",
     "gripper_open", "gripper_closed", "dock_clear".
@@ -571,6 +610,14 @@ STOP_CONDITIONS = {
 }
 
 
+def deflection_growth(prev: float, new: float) -> float:
+    """How much further from the baseline the dock moved: |new| - |prev| on the same side,
+    |new| after crossing zero (the part beyond zero), never negative."""
+    if prev * new >= 0:
+        return max(0.0, abs(new) - abs(prev))
+    return abs(new)
+
+
 def check_guard(obs: dict[str, Any] | None, spec: GuardSpec,
                 previous: dict[str, Any] | None = None) -> str | None:
     if obs is None or "error" in obs:
@@ -584,8 +631,9 @@ def check_guard(obs: dict[str, Any] | None, spec: GuardSpec,
         return f"dock deflection {d:+.3f} mm beyond ±{spec.max_deflection_mm} mm"
     prev_d = (previous or {}).get("dock", {}).get("deflection_mm")
     if (d is not None and prev_d is not None and spec.max_deflection_step_mm is not None
-            and abs(d - prev_d) > spec.max_deflection_step_mm):
-        return (f"dock deflection changed {d - prev_d:+.3f} mm in one step "
+            and deflection_growth(prev_d, d) > spec.max_deflection_step_mm):
+        return (f"dock deflection changed {d - prev_d:+.3f} mm in one step, "
+                f"{deflection_growth(prev_d, d):.3f} mm further from its baseline "
                 f"(new contact or snag; limit {spec.max_deflection_step_mm} mm)")
     err = obs.get("grabber", {}).get("error_mm")
     if err is not None and spec.max_grabber_error_mm is not None \

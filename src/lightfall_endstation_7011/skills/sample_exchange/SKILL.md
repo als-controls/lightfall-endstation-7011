@@ -44,14 +44,20 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
 - **Encoder frames move.** On 2026-04-08 LL Z and grabber Z were re-zeroed at their
   lower limits, and every position before that date is in a different frame. If a limit
   is hit or an axis is re-homed, treat every hint as stale until a slot is found again.
-- **Hints, not setpoints.** Since 2026-04-08:
-  - hole 1: LL Z 128.7–132.5;
-  - hole 2: 144.5–146.6;
-  - hole 3: 157.7–161.0;
-  - hole 4 (other face): about 139.5, from older logs only;
-  - hole 5: never logged.
+- **Hints, not setpoints.** The log (2026-04-08 frame): hole 1 LL Z 128.7–132.5,
+  hole 2 144.5–146.6, hole 3 157.7–161.0, hole 4 (other face) about 139.5 from older
+  logs only, hole 5 never logged. **Today's frame (2026-12-17/18, pin-engaged):**
+  - hole 1: 120.544;
+  - hole 2: 133.144 (found by eye in the slot view by Ron, confirmed by the first hole-2
+    insertion);
+  - hole pitch 12.60 mm, not 12 (the log centres agree: 132.0 → 144.6);
+  - hole 3: about 145.7, beyond the 140 LL Z soft limit.
 
-  Start the search at the hint and align by eye in the slot view.
+  `ll_z` repeated to ~0.03 mm over a 12.6 mm round trip on 2026-12-18. Templates
+  `face_a.hole1` and `face_a.hole2` (both pin-engaged) align the dock from the camera;
+  the dock profile repeats hole to hole, so the hole-1 template also read hole 2 to
+  0.006 mm. For a new slot, start at the pitch estimate and align by eye in the slot view
+  (the operator can only judge a slot that faces the camera or has a pin in it).
 - **Faces (as seen 2026-12-17; the 2026-10-20 log's "-90 = 3 holes down" is 180° off
   in today's frame).** Face A (holes 1–3): back at `ll_rot` 0, UP at -90, toward the
   Load Lock Cam at -180 (slot view, taught), down at -270 (= +90, exchange angle).
@@ -60,7 +66,9 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   so 180° turns go in two moves. The interlocks only let the grabber rise out of park
   within 2.5° (mod 360) of a face exchange angle. On 2026-12-17 face A
   only passed the flange at -268.06 (1.94° from -270), found by hand; -269.05 still
-  collided. The side camera cannot see the peg tilt along its line of sight, but the dock
+  collided. On 2026-12-18 Ron offset the `ll_rot` zero on purpose and the camera sweep
+  found the pass angle at readback **-268.485** (≈-0.43° vs before); the grabber passed
+  holes 1 and 2 there with no contact. The side camera cannot see the peg tilt along its line of sight, but the dock
   edge height reads the rotation (see Rotation check); still ask the operator to check
   from another view.
 - **New hardware since 2026-10-20.** The gripper (larger chamfer, opens to 9 mm) and the
@@ -100,13 +108,17 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   still interlock-checked on fresh readings, read back, observed and guarded; the
   queue stops at the first problem and the verdict dialog says why. Everything else
   stays per action. An optional camera `guard` also stops it:
-  `max_deflection_mm` (default 0.35), `max_deflection_step_mm` (0.08: new contact or a
-  snag), `max_grabber_error_mm` (0.4), and `stop_when` goals (`seated`, `released`,
+  `max_deflection_mm` (default 0.35), `max_deflection_step_mm` (0.08: the dock moving
+  that much further from its baseline in one step, i.e. new contact or a snag; moving
+  back toward the baseline, as when the grabber comes off the seat, does not count),
+  `max_grabber_error_mm` (0.4), and `stop_when` goals (`seated`, `released`,
   `gripper_open`, `gripper_closed`, `dock_clear`) that end it as *reached*. Use queues
   for runs of small, similar steps (approach, extraction, insertion), not to skip
   thinking: read every result before the next queue.
 - `exchange_rotation_sweep`: the parked ll_rot calibration sweep of the rotation check,
-  one approval and one verdict (see Rotation check).
+  one approval and one verdict (see Rotation check). `finish_at` (`"crossing"` or a
+  readback) ends it at the chosen angle, approached from the sweep's side with ≥1.5°
+  overtravel, under the same approval.
 - Every executed move is followed by a camera observation of the **settled** image:
   the tool polls new frames until the readings (dock edge, prong, grabber height) agree
   across 3 frames after moving away from the pre-move frame, or stay unchanged for 5 s
@@ -114,8 +126,10 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   the time taken and `edge_mean`; `settled: false` means the numbers may be stale.
 - `exchange_observe`: grab a Load Lock Cam frame and measure (see Camera guidance).
   `set_baseline` teaches the dock rest position (grabber parked); `teach_template`
-  saves a hole alignment template; `teach_rotation_ref` (e.g. `face_a`) saves the dock
-  edge height at an ll_rot the grabber is known to pass the flange at. No motion.
+  saves a hole alignment template; `teach_rotation_ref` (per hole, e.g. `face_a.hole2`,
+  with a `note` saying what was in the hole) saves the dock edge height at an ll_rot the
+  grabber is known to pass that hole's flange at, approached with the backlash taken up.
+  No motion.
 - `exchange_teach`: save a value the automation will need (operator confirms).
 - `exchange_remark`: record feedback the operator gives in chat.
 
@@ -190,27 +204,44 @@ from the image, never from the readback:
 1. Grabber parked, dock over the axis at the face's exchange angle.
 2. **Always sweep** (Ron, 2026-12-17): `exchange_rotation_sweep` (one approval, one
    verdict), e.g. `start` -270.2, `stop` -267.7 around the expected angle, `step_deg`
-   0.5, `overtravel_deg` 0.5. It moves past `start` first, so every point is approached
-   from the same side, and observes each point once the image has settled. Use
-   `target_dy_px` ≈ +0.45 with a peg in the hole (0 without; the peg shifts the edge by
-   ≈0.35–0.5 px). Report the table (readback, dy_px), `crossings` and `closest`.
+   0.5, `overtravel_deg` 1.5 (the default), `finish_at` `"crossing"` or the hole's proven
+   angle. It moves past `start` first, so every point is approached from the same side,
+   and observes each point once the image has settled. Report the table (readback,
+   dy_px), `crossings`, `closest` and `finish`.
    Why: on 2026-12-17 the same readback read +0.90 or +2.17 px depending on the
-   direction ll_rot last moved (backlash, dock settling or camera lag), so single
-   readings matched two angles 1° apart, and a 1° error collided on 2026-12-17.
-3. Go to the chosen crossing **approached from the sweep's side** (`approach_from`):
-   if it lies behind the last point, first an overtravel move past it, then the move
-   onto it. Confirm with `exchange_observe` that dy is at the target.
-4. Before any climb, the operator confirms the peg points straight down, ideally from a
-   second view. Record the camera estimate and the operator's verdict side by side
-   (`exchange_remark`).
-The calibration is three points from 2026-12-17 (face A: -270 → +5.26 px,
--269.05 → +4.18 px, -268.06 → 0, against the reference seeded at -268.06). It has not
-been tested on independent data and nothing is known for positive offsets. After a
-sweep, the curve in `vision_service.ROTATION_CURVES` should be re-derived (code change).
-The `est_offset_deg`/`suggest_ll_rot` of a single observation ignore the approach
-direction: use them as hints only; the sweep decides.
-If the reference itself is in doubt, re-teach it with `teach_rotation_ref` only after
-the grabber has actually passed the flange at that angle.
+   direction ll_rot last moved, so single readings matched two angles 1° apart, and a 1°
+   error collided on 2026-12-17.
+3. **The ll_rot backlash is ≈1.2°** (2026-12-18). A reversal of 1.28° barely turned the
+   dock (the edge moved 0.12 px), so a 0.5° overtravel left the dock 0.6° short of the
+   sweep's crossing; the camera caught it before any climb. Every final approach must
+   come from the sweep's side after an overtravel of **at least 1.5°**: use `finish_at`
+   rather than two hand-made moves. Long `ll_z` moves and insertion pushes also turn the
+   dock within the play (parked edge -1.4…-1.6 px, "deflection" +0.10…+0.14 mm with
+   nothing touching), so a climb must follow a fresh approach, never an old position.
+   The angle then reproduces: four approaches to -268.485 read within 0.3 px.
+4. Confirm with `exchange_observe` that dy is at the target. Ron (2026-12-17): judging
+   the rotation and alignment from the camera is the agent's job; he stops the run if it
+   looks wrong. Record the camera estimate with `exchange_remark`.
+
+**References are per hole.** The dock underside edge is not parallel to the LL Z
+travel: at hole 2 the face A sweep curve reads ≈+1.15 px higher at every angle than at
+hole 1. The reading uses the reference taught nearest the current LL Z (within 1 mm;
+otherwise `ref_ll_z_mismatch` and no estimate). Taught: `face_a` (hole 1, 842.79 px at
+the old readback -268.06, peg seated in hole 1) and `face_a.hole2` (844.71 px at
+-268.487, peg seated in hole 2, backlash taken up). At the pass angle the hole-1
+reference reads +0.45…+0.68 px with a peg in hole 1 (target ≈+0.45…+0.55 at hole 1);
+`face_a.hole2` reads 0 by construction. Re-teach the hole-1 reference the same way
+(`face_a.hole1`) when next at hole 1 with the grabber parked. For a new hole, sweep
+against the nearest reference and go to the angle proven at a neighbouring hole (the
+dock is rigid; a constant dy shift between holes is the edge tilt, not a rotation);
+teach that hole's reference once the grabber has passed its flange.
+
+Calibration (`vision_service.ROTATION_CURVES`, face A): the mean of five parked sweeps
+of 2026-12-17/18, relative to the pass angle: -2.2° +3.53 px, -1.7° +2.90, -1.2° +2.00,
+-0.7° +1.33, -0.2° +0.47, +0.3° -0.62, +0.8° -1.73 (≈2.2 px/° near the good angle; the
+sweeps agree to 0.01 px within ±0.3°, 0.1–0.5 px further out). The `est_offset_deg` /
+`suggest_ll_rot` of a single observation ignore the backlash state: hints only; the
+sweep decides.
 
 ### Approaching the peg
 
@@ -220,8 +251,10 @@ seat. Take the dock baseline with the grabber parked first, then run the climb a
 guarded queue with `stop_when: ["seated"]`; a `max_deflection_step_mm` trip before the
 rim starts shrinking is the collision signature. After each step, ask the operator whether the dock lifted or the prongs touched.
 Stop climbing once they report contact and seating. Seating is not at a fixed height:
-27.81–28.0 mm in the old recordings, 30.35 mm on 2026-12-17 (grabber frame ≈2.4 mm
-higher today).
+27.81–28.0 mm in the old recordings, 30.35 mm on 2026-12-17, **30.00 at holes 1 and 2
+on 2026-12-18**. Stop where the camera says seated (`stop_when: ["seated"]`, rim ≤8 px);
+do not go on to a remembered grab height: on 2026-12-18 an extra 0.35 mm to 30.35
+pushed the dock from +0.02 to +0.30 mm, and Ron backed off to 30.05 to close.
 
 Extract with the same step limit, watching for the dock dragging down. On 2026-12-17:
 the first ≈1 mm only took up grip slack (no dip, peg did not move), then the dock dipped
@@ -253,8 +286,21 @@ there. Since then `ret_insert` runs as one approval per step. Use guard
 `max_deflection_step_mm` ≈0.18, `max_grabber_error_mm` 1.5, `stop_when: ["seated"]`,
 then a separate seat queue in 0.05 mm steps with `max_deflection_mm` ≈ plateau + 0.05.
 
+2026-12-18 insertions. Hole 1: tip in at 10.5; the plateau kept rising to +0.38 at
+20.5 (the 0.35 guard tripped), then sat at +0.33–0.34 to the seat (30.30) and +0.405 at
+30.60; Ron stepped 20.5 → 28.5 by hand and widened the bounds ("the deflection is within
+acceptable bounds"). Part of that higher plateau is probably the dock turning within the
+ll_rot backlash. **Hole 2 (first ever):** tip in between 9.5 and 10.5 with no
+deflection, friction step +0.14 at 18.5, plateau +0.23–0.24, seated at 30.00, pin fully
+in at 30.20, ramp from 30.15, stopped at 30.30 (+0.294); `face_a.hole2` template taught
+there before release. The plateau varies run to run (+0.23 to +0.38): use
+`max_deflection_mm` ≈0.5 until seated, then the 0.05 mm seat queue with
+`max_deflection_mm` ≈ plateau + 0.05. On retract, the dock relaxes ≈0.2 mm in the first
+step off the seat (that no longer trips the step guard) and stays ≈+0.1 mm high at park
+(backlash), so re-approach `ll_rot` before the next climb.
+
 Upward grabber_z moves sometimes report "move failed" after ~1 s although they
-completed (26.95 and 30.1 on 2026-12-17). Check the readback and the camera, tell the
+completed (26.95 and 30.1 on 2026-12-17, 14.5 on 2026-12-18). Check the readback and the camera, tell the
 operator, then ask before going on.
 
 ### Camera guidance
@@ -279,9 +325,10 @@ it was calibrated on. Trust them in that order, and say which one a decision res
 - **Seating** (`peg.rim_px`, the visible flange rim): 15 px with the prongs below the
   flange, 6 at the one operator-confirmed seat. **Provisional, n=1**: stop on it and ask
   the operator; it is not a reason to close the gripper on its own yet.
-- **Rotation** (`rotation`, dock edge height vs a face reference, grabber parked):
-  edge noise ≈0.1 px; about 4 px/° near the good angle, flattening towards -270.
-  Provisional, 3 points, not independently tested (see Rotation check).
+- **Rotation** (`rotation`, dock edge height vs the reference of this hole, grabber
+  parked): edge noise ≈0.1 px; ≈2.2 px/° near the good angle; five sweeps on 2026-12-17/18
+  agree to 0.01 px within ±0.3° of it. Valid only with the backlash taken up from the
+  sweep's side and a reference within 1 mm of this LL Z (see Rotation check).
 - **Hole alignment** (`align[<key>]`, dock profile vs a template): repeats to 0.003 mm
   at the same LL Z; `trusted` is false beyond a few mm. Templates apply within 5° of
   their ll_rot readback (`readback_rot_delta_deg` shows the difference), so they still

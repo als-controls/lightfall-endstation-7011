@@ -17,6 +17,9 @@ from lightfall_endstation_7011.exchange.approval import ApprovalRequest, Approve
 from lightfall_endstation_7011.exchange.config import (
     CHAMBER_HINTS,
     FACE_EXCHANGE_ANGLES,
+    HOLE_PITCH_MM,
+    LL_ROT_BACKLASH_DEG,
+    LL_ROT_MIN_OVERTRAVEL_DEG,
     SLOT_HINTS,
     ExchangeConfig,
 )
@@ -103,6 +106,9 @@ class CommissioningSession:
             "units": {k: a.units for k, a in self.config.axes.items()},
             "taught": self.journal.taught(),
             "slot_hints": {h: asdict(s) for h, s in SLOT_HINTS.items()},
+            "hole_pitch_mm": HOLE_PITCH_MM,
+            "ll_rot_backlash_deg": LL_ROT_BACKLASH_DEG,
+            "ll_rot_min_overtravel_deg": LL_ROT_MIN_OVERTRAVEL_DEG,
             "face_exchange_angles": FACE_EXCHANGE_ANGLES,
             "chamber_hints": CHAMBER_HINTS,
             "notes": [
@@ -123,9 +129,11 @@ class CommissioningSession:
 
     async def observe(self, label: str = "observe", set_baseline: bool = False,
                       teach_template: str | None = None,
-                      teach_rotation_ref: str | None = None) -> dict[str, Any]:
+                      teach_rotation_ref: str | None = None,
+                      note: str = "") -> dict[str, Any]:
         """Grab a cam-LL frame and measure; optionally teach a baseline, a hole template
-        or a face's rotation reference."""
+        or a rotation reference (per face and hole, e.g. ``face_a.hole2``; ``note`` says
+        what was in the hole and how the angle was approached)."""
         if self.vision is None:
             raise RuntimeError("no camera configured for this session")
         async with self._lock:
@@ -140,7 +148,7 @@ class CommissioningSession:
                 self.journal.write("vision_template", **out["template"])
             if teach_rotation_ref:
                 out["rotation_ref"] = await self._run(self.vision.teach_rotation_ref,
-                                                      teach_rotation_ref, state)
+                                                      teach_rotation_ref, state, note)
                 self.journal.write("vision_rotation_ref", **out["rotation_ref"])
             out["observation"] = await self._run(
                 self.vision.observe, state, label, state.flags.get("gripper_open_cmd"))
@@ -504,8 +512,10 @@ class CommissioningSession:
         return record
 
     async def rotation_sweep(self, step: str, start: float, stop: float,
-                             step_deg: float = 0.5, overtravel_deg: float = 0.5,
-                             target_dy_px: float = 0.0, rationale: str = "") -> dict[str, Any]:
+                             step_deg: float = 0.5,
+                             overtravel_deg: float = LL_ROT_MIN_OVERTRAVEL_DEG,
+                             target_dy_px: float = 0.0, rationale: str = "",
+                             finish_at: float | str | None = None) -> dict[str, Any]:
         """Parked ll_rot calibration sweep with ONE approval and ONE verdict.
 
         Ron, 2026-12-17: the dock edge reading depends on the direction ll_rot last moved
@@ -515,8 +525,13 @@ class CommissioningSession:
         interlock-checked on fresh readings (grabber parked), read back and observed once
         the image has settled. Returns the table (readback, settled edge, dy_px against
         the face reference), where dy crosses ``target_dy_px`` and the closest point.
-        Ends at the last point; going to the chosen angle is a separate move, approached
-        from the same side.
+        Ends at the last point, unless ``finish_at`` is given: a readback, or "crossing"
+        (the single crossing of ``target_dy_px``; none or several -> no finish move). The
+        sweep then goes there under the same approval, approached from the sweep's side:
+        first to ``finish_at`` minus max(overtravel_deg, LL_ROT_MIN_OVERTRAVEL_DEG) when
+        it lies behind the last point (2026-12-18: a 0.5 deg overtravel was smaller than
+        the ~1.2 deg ll_rot backlash and left the dock 0.6 deg short), and reports the
+        reading there (``finish``).
         """
         if step not in self.config.sweep_steps:
             raise ValueError(f"rotation sweeps are for {sorted(self.config.sweep_steps)}")
@@ -524,6 +539,8 @@ class CommissioningSession:
             raise ValueError("a rotation sweep needs the Load Lock Cam")
         if step_deg <= 0 or overtravel_deg < 0:
             raise ValueError("step_deg must be > 0 and overtravel_deg >= 0")
+        if isinstance(finish_at, str) and finish_at != "crossing":
+            raise ValueError('finish_at must be a readback or "crossing"')
         if start == stop:
             raise ValueError("start and stop must differ")
         direction = 1.0 if stop > start else -1.0
@@ -534,10 +551,12 @@ class CommissioningSession:
         pre = round(start - direction * overtravel_deg, 4)
         targets = ([("overtravel", pre)] if overtravel_deg > 0 else []) + \
             [("point", t) for t in points]
-        if len(targets) > MAX_SEQUENCE:
-            raise ValueError(f"{len(targets)} moves; at most {MAX_SEQUENCE} per sweep "
-                             "(larger step_deg or a narrower range)")
+        n_finish = 0 if finish_at is None else 2
+        if len(targets) + n_finish > MAX_SEQUENCE:
+            raise ValueError(f"{len(targets) + n_finish} moves; at most {MAX_SEQUENCE} per "
+                             "sweep (larger step_deg or a narrower range)")
         side = "negative" if direction > 0 else "positive"
+        finish_over = max(overtravel_deg, LL_ROT_MIN_OVERTRAVEL_DEG)
 
         async with self._lock:
             first = AxisMove("ll_rot", targets[0][1])
@@ -561,17 +580,27 @@ class CommissioningSession:
                 + f"{points[0]:.3f} … {points[-1]:.3f} in {step_deg:g}° steps "
                   f"({len(points)} points, all approached from the {side} side)",
                 "Grabber stays parked; each point is observed once the image has settled.",
+                *([] if finish_at is None else [
+                    "Then to " + (f"the dy = {target_dy_px:+.2f} px crossing"
+                                  if finish_at == "crossing" else f"{float(finish_at):.3f}")
+                    + f", approached from the {side} side (overtravel "
+                      f"{finish_over:g}° first if it lies behind the last point)."]),
                 "Each move is still checked against the interlocks on fresh readings; the "
                 "sweep stops at the first refusal, error, missed target, camera failure or "
                 "if the grabber leaves park. One verdict at the end.",
             ]
             if rationale:
                 lines.append(f"Why: {rationale}")
+            warnings = list(verdict.warnings)
+            if overtravel_deg < LL_ROT_BACKLASH_DEG:
+                warnings.append(
+                    f"overtravel {overtravel_deg:g}° is less than the ~{LL_ROT_BACKLASH_DEG:g}° "
+                    "ll_rot backlash: the first point(s) may not be approached from one side")
             answer = await self.approver.ask(
                 ApprovalRequest(kind="move", title=f"Rotation sweep: {len(targets)} moves "
                                 "(one approval)", step=f"{step_info.title} ({step})",
                                 lines=tuple(lines), expect=step_info.expect,
-                                warnings=verdict.warnings),
+                                warnings=tuple(warnings)),
                 self.config.approval_timeout_s)
             if not answer.approved:
                 gate_record.update(before=_positions(before), decision=answer.decision,
@@ -582,10 +611,12 @@ class CommissioningSession:
             records: list[dict[str, Any]] = []
             table: list[dict[str, Any]] = []
             reason: str | None = None
-            for i, (kind, target) in enumerate(targets):
+            total = len(targets) + n_finish
+
+            async def run_one(kind: str, target: float) -> str | None:
                 action = AxisMove("ll_rot", target)
                 record = self._new_record(step, action, f"rotation sweep {kind}",
-                                          f"{i + 1}/{len(targets)}")
+                                          f"{len(records) + 1}/{total}")
                 record["approval"] = "sweep"
                 state = await self._run(self.io.snapshot)
                 record["before"] = _positions(state)
@@ -597,22 +628,45 @@ class CommissioningSession:
                     record["violations"] = ([problem] if problem else []) + list(v.violations)
                 else:
                     record["decision"] = "approved"
-                    if i == 0:
+                    if not records:
                         record["feedback"] = answer.feedback
                     await self._execute(record, step, action)
                 records.append(record)
-                reason = stop_reason(record, need_outcome=False)
+                why = stop_reason(record, need_outcome=False)
                 obs = record.get("vision") or {}
-                if reason is None and "error" in obs:
-                    reason = f"camera unavailable: {obs['error']}"
-                if reason is None and not obs.get("dock", {}).get("over_axis"):
-                    reason = "camera: the dock is not over the grabber axis"
+                if why is None and "error" in obs:
+                    why = f"camera unavailable: {obs['error']}"
+                if why is None and not obs.get("dock", {}).get("over_axis"):
+                    why = "camera: the dock is not over the grabber axis"
                 table.append(_sweep_row(kind, record, obs))
+                return why
+
+            for kind, target in targets:
+                reason = await run_one(kind, target)
                 if reason:
                     break
 
             analysis = _sweep_analysis([r for r in table if r["kind"] == "point"],
                                        target_dy_px)
+            finish: dict[str, Any] | None = None
+            if finish_at is not None and reason is None:
+                goal = _finish_target(finish_at, analysis.get("crossings", []))
+                if goal is None:
+                    finish = {"skipped": "no single crossing of the target: choose the angle "
+                                         "and approach it from the sweep's side"}
+                else:
+                    last = table[-1].get("readback")
+                    behind = last is None or (goal - last) * direction < 0
+                    finish = {"target": goal, "overtravel":
+                              round(goal - direction * finish_over, 4) if behind else None}
+                    if behind:
+                        reason = await run_one("finish_overtravel", finish["overtravel"])
+                    if reason is None:
+                        reason = await run_one("finish", goal)
+                    if reason is None:
+                        row = table[-1]
+                        finish.update(readback=row.get("readback"), dy_px=row.get("dy_px"),
+                                      target_dy_px=target_dy_px)
             executed = [r for r in records
                         if r.get("decision") == "approved" and not r.get("error")]
             outcome = None
@@ -621,10 +675,12 @@ class CommissioningSession:
                 if reason:
                     out_lines.append(f"Sweep STOPPED: {reason}")
                 out_lines.append(_fmt_analysis(analysis, target_dy_px))
+                if finish is not None:
+                    out_lines.append(_fmt_finish(finish))
                 v_answer = await self.approver.ask(
                     ApprovalRequest(kind="outcome",
                                     title=f"Did the sweep go as expected? "
-                                          f"({len(executed)}/{len(targets)} moves ran)",
+                                          f"({len(executed)}/{total} moves ran)",
                                     step=f"{step_info.title} ({step})",
                                     lines=tuple(out_lines), expect=step_info.expect),
                     self.config.approval_timeout_s)
@@ -641,9 +697,11 @@ class CommissioningSession:
                 "start": start, "stop": stop, "step_deg": step_deg,
                 "overtravel_deg": overtravel_deg, "target_dy_px": target_dy_px,
                 "completed": sum(1 for r in records if stop_reason(r) is None),
-                "total": len(targets), "stop_reason": reason, "outcome": outcome,
+                "total": total, "stop_reason": reason, "outcome": outcome,
                 "table": table, **analysis,
             }
+            if finish is not None:
+                summary["finish"] = finish
             self.journal.write("rotation_sweep", **summary)
             return {**summary, "results": records}
 
@@ -755,6 +813,23 @@ def _sweep_analysis(rows: list[dict[str, Any]], target: float) -> dict[str, Any]
     if unsettled:
         out["unsettled_points"] = unsettled
     return out
+
+
+def _finish_target(finish_at: float | str, crossings: list[float]) -> float | None:
+    if finish_at == "crossing":
+        return float(crossings[0]) if len(crossings) == 1 else None
+    return float(finish_at)
+
+
+def _fmt_finish(f: dict[str, Any]) -> str:
+    if "skipped" in f:
+        return f"Finish move skipped: {f['skipped']}"
+    via = "" if f.get("overtravel") is None else f" via {f['overtravel']:.3f}"
+    if f.get("readback") is None:
+        return f"Finish at {f['target']:.3f}{via}: not reached"
+    dy = "—" if f.get("dy_px") is None else f"{f['dy_px']:+.2f} px"
+    return (f"Finished at ll_rot {f['readback']:.3f}{via}: edge {dy} "
+            f"(target {f['target_dy_px']:+.2f} px)")
 
 
 def _fmt_row(r: dict[str, Any]) -> str:

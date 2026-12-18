@@ -70,7 +70,15 @@ def test_rotation_sweep_tool_passes_its_arguments():
     out = asyncio.run(_tools(s)["exchange_rotation_sweep"].handler(
         {"step": "check_rotation", "start": -270.2, "stop": -267.7, "target_dy_px": 0.45}))
     assert not out["is_error"]
-    assert s.calls == [("sweep", "check_rotation", -270.2, -267.7, 0.5, 0.5, 0.45, "")]
+    assert s.calls == [("sweep", "check_rotation", -270.2, -267.7, 0.5, 1.5, 0.45, "", None)]
+    s.calls.clear()
+    asyncio.run(_tools(s)["exchange_rotation_sweep"].handler(
+        {"step": "check_rotation", "start": -270.2, "stop": -267.7, "finish_at": "crossing"}))
+    assert s.calls[0][-1] == "crossing"
+    s.calls.clear()
+    asyncio.run(_tools(s)["exchange_rotation_sweep"].handler(
+        {"step": "check_rotation", "start": -270.2, "stop": -267.7, "finish_at": -268.485}))
+    assert s.calls[0][-1] == -268.485
 
 
 def test_propose_move_and_command_build_actions():

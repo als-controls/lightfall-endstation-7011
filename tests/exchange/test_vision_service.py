@@ -116,6 +116,9 @@ def _obs(d=None, **extra):
     (_obs(0.40), None, GuardSpec(), "beyond"),
     (_obs(0.20), _obs(0.10), GuardSpec(), "changed +0.100"),
     (_obs(0.20), _obs(0.15), GuardSpec(), None),
+    (_obs(0.17), _obs(0.38), GuardSpec(max_deflection_step_mm=0.2), None),  # relaxing
+    (_obs(-0.15), _obs(0.20), GuardSpec(max_deflection_step_mm=0.2), None),  # slack
+    (_obs(-0.25), _obs(-0.10), GuardSpec(), "further from its baseline"),  # drag
     (_obs(0.0, grabber={"error_mm": 0.6}), None, GuardSpec(), "from its readback"),
     (_obs(0.0, peg={"seated": True}), None, GuardSpec(stop_when=("seated",)), "reached: seated"),
     (_obs(0.0, peg={"released": True}), None, GuardSpec(stop_when=("seated",)), None),
@@ -235,7 +238,7 @@ def test_rotation_reading_only_when_parked_and_over_the_axis():
     from lightfall_endstation_7011.exchange.vision_service import RotationRef, rotation_reading
 
     refs = {"face_a": RotationRef("face_a", 843.0, -268.06, 120.5, 0.0)}
-    pos = {"grabber_z": 4.02, "ll_rot": -268.06}
+    pos = {"grabber_z": 4.02, "ll_rot": -268.06, "ll_z": 120.5}
     assert rotation_reading(843.1, True, pos, refs) is not None
     assert rotation_reading(843.1, True, pos | {"grabber_z": 12.0}, refs) is None
     assert rotation_reading(843.1, False, pos, refs) is None
@@ -248,9 +251,45 @@ def test_rotation_reading_only_when_parked_and_over_the_axis():
     # beyond the calibrated range: no estimate, a note to sweep
     far = rotation_reading(843.0 - 3.0, True, pos, refs)
     assert "est_offset_deg" not in far and "sweep" in far["note"]
-    mid = rotation_reading(843.0 + 4.18, True, pos, refs)
-    assert mid["est_offset_deg"] == pytest.approx(-0.99, abs=0.01)
-    assert mid["suggest_ll_rot"] == pytest.approx(-267.07, abs=0.01)
+    # face A curve from the 2026-12-17/18 sweeps: +1.33 px at -0.714 deg
+    mid = rotation_reading(843.0 + 1.33, True, pos, refs)
+    assert mid["est_offset_deg"] == pytest.approx(-0.71, abs=0.01)
+    assert mid["suggest_ll_rot"] == pytest.approx(-267.35, abs=0.01)
+    # positive offsets are calibrated now too
+    pos_side = rotation_reading(843.0 - 0.62, True, pos, refs)
+    assert pos_side["est_offset_deg"] == pytest.approx(0.29, abs=0.01)
+
+
+def test_rotation_reading_uses_the_reference_of_this_hole():
+    from lightfall_endstation_7011.exchange.vision_service import RotationRef, rotation_reading
+
+    refs = {"face_a": RotationRef("face_a", 842.79, -268.06, 120.544, 0.0),
+            "face_a.hole2": RotationRef("face_a.hole2", 844.71, -268.487, 133.144, 1.0)}
+    at1 = {"grabber_z": 4.02, "ll_rot": -268.487, "ll_z": 120.6}
+    at2 = at1 | {"ll_z": 133.1}
+    # hole 2's reference is closer in angle, but hole 1's is the one at this LL Z
+    r1 = rotation_reading(843.25, True, at1, refs)
+    assert r1["face"] == "face_a" and r1["dy_px"] == pytest.approx(0.46)
+    r2 = rotation_reading(844.70, True, at2, refs)
+    assert r2["face"] == "face_a.hole2" and r2["within_noise"]
+    assert r2["est_offset_deg"] == 0.0  # curve looked up by face ("face_a")
+    # between the holes: no reference applies, no estimate, a note to teach one
+    mid = rotation_reading(844.0, True, at1 | {"ll_z": 127.0}, refs)
+    assert mid["ref_ll_z_mismatch"] and "est_offset_deg" not in mid
+    assert "teach a reference" in mid["note"]
+
+
+@pytest.mark.parametrize("prev,new,growth", [
+    (0.10, 0.25, 0.15),    # pushed further up
+    (0.38, 0.17, 0.0),     # relaxing toward the baseline (retract, 2026-12-18)
+    (-0.05, -0.20, 0.15),  # dragged further down (stuck pin)
+    (0.20, -0.15, 0.15),   # across zero: only the part beyond zero
+    (0.0, -0.08, 0.08),
+])
+def test_deflection_growth(prev, new, growth):
+    from lightfall_endstation_7011.exchange.vision_service import deflection_growth
+
+    assert deflection_growth(prev, new) == pytest.approx(growth)
 
 
 def test_hole_templates_survive_a_readback_offset(tmp_path):

@@ -130,8 +130,9 @@ def _session(tmp_path, answers, io=None, over_axis=True):
 def test_sweep_asks_once_approaches_from_one_side_and_finds_the_crossing(tmp_path):
     s = _session(tmp_path, [("approved", ""), ("ok", "")])
     out = asyncio.run(s.rotation_sweep("check_rotation", -270.2, -267.7))
+    # default overtravel 1.5 deg: more than the ~1.2 deg ll_rot backlash
     assert [m for m in s.io.moves] == [("ll_rot", t) for t in
-                                      (-270.7, -270.2, -269.7, -269.2, -268.7, -268.2, -267.7)]
+                                      (-271.7, -270.2, -269.7, -269.2, -268.7, -268.2, -267.7)]
     assert len(s.approver.asked) == 2  # one approval, one verdict
     assert s.approver.asked[0].title.startswith("Rotation sweep: 7 moves")
     assert out["approach_from"] == "negative" and out["stop_reason"] is None
@@ -142,6 +143,41 @@ def test_sweep_asks_once_approaches_from_one_side_and_finds_the_crossing(tmp_pat
     assert all(r["outcome"] == "ok" for r in out["results"])
     kinds = [e["kind"] for e in s.journal.entries()]
     assert kinds.count("move") == 7 and "rotation_sweep" in kinds
+
+
+def test_sweep_finishes_at_the_crossing_approached_from_the_sweep_side(tmp_path):
+    s = _session(tmp_path, [("approved", ""), ("ok", "")])
+    out = asyncio.run(s.rotation_sweep("check_rotation", -270.2, -267.7, target_dy_px=0.5,
+                                       finish_at="crossing"))
+    # crossing at -268.45 lies behind the last point (-267.7): overtravel 1.5 deg past it
+    # on the negative side, then onto it from the negative side
+    assert s.io.moves[-2:] == [("ll_rot", pytest.approx(-269.95)),
+                               ("ll_rot", pytest.approx(-268.45))]
+    assert len(s.approver.asked) == 2  # still one approval, one verdict
+    assert "crossing" in " ".join(s.approver.asked[0].lines)
+    f = out["finish"]
+    assert f["target"] == pytest.approx(-268.45) and f["dy_px"] == pytest.approx(0.5)
+    assert [r["kind"] for r in out["table"]][-2:] == ["finish_overtravel", "finish"]
+    assert out["crossings"] == [pytest.approx(-268.45)]  # the finish rows are not points
+    assert any("Finished at ll_rot" in line for line in s.approver.asked[1].lines)
+
+
+def test_sweep_finish_ahead_needs_no_overtravel_and_no_crossing_skips(tmp_path):
+    s = _session(tmp_path, [("approved", ""), ("ok", "")])
+    out = asyncio.run(s.rotation_sweep("check_rotation", -270.2, -268.7, finish_at=-268.2))
+    assert s.io.moves[-1] == ("ll_rot", -268.2) and out["finish"]["overtravel"] is None
+    s2 = _session(tmp_path, [("approved", ""), ("ok", "")])
+    out2 = asyncio.run(s2.rotation_sweep("check_rotation", -270.2, -268.7,
+                                         target_dy_px=-5.0, finish_at="crossing"))
+    assert "skipped" in out2["finish"] and s2.io.moves[-1] == ("ll_rot", -268.7)
+    with pytest.raises(ValueError, match="finish_at"):
+        asyncio.run(s2.rotation_sweep("check_rotation", -270.2, -268.7, finish_at="middle"))
+
+
+def test_small_overtravel_is_flagged_in_the_approval(tmp_path):
+    s = _session(tmp_path, [("approved", ""), ("ok", "")])
+    asyncio.run(s.rotation_sweep("check_rotation", -270.2, -267.7, overtravel_deg=0.5))
+    assert any("backlash" in w for w in s.approver.asked[0].warnings)
 
 
 def test_sweep_target_dy_and_negative_direction(tmp_path):

@@ -15,7 +15,11 @@ from lightfall.plugins.tool_plugin import ToolPlugin
 from lightfall.utils.logging import logger
 
 from lightfall_endstation_7011.exchange.commissioning import SequenceItem
-from lightfall_endstation_7011.exchange.config import ExchangeConfig, manual_commands_from_env
+from lightfall_endstation_7011.exchange.config import (
+    LL_ROT_MIN_OVERTRAVEL_DEG,
+    ExchangeConfig,
+    manual_commands_from_env,
+)
 from lightfall_endstation_7011.exchange.interlocks import AxisMove, CommandAction
 from lightfall_endstation_7011.exchange.journal import Journal
 from lightfall_endstation_7011.exchange.procedure import PROCEDURES
@@ -189,8 +193,11 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
                     "properties": {
                         "max_deflection_mm": {"type": ["number", "null"],
                                               "description": "default 0.35"},
-                        "max_deflection_step_mm": {"type": ["number", "null"],
-                                                   "description": "default 0.08"},
+                        "max_deflection_step_mm": {
+                            "type": ["number", "null"],
+                            "description": ("default 0.08; how far the dock may move AWAY "
+                                            "from its baseline in one step (relaxing back "
+                                            "toward it does not count)")},
                         "max_grabber_error_mm": {"type": ["number", "null"],
                                                  "description": "default 0.4"},
                         "stop_when": {"type": "array", "items": {
@@ -232,10 +239,12 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "dock edge reading depends on the direction ll_rot last moved). Each move is "
             "interlock-checked on fresh readings, needs the grabber parked, is read back and "
             "observed once the image has settled (judged from the frames). Returns the "
-            "table (readback, settled edge, dy_px vs the face reference), the readbacks "
-            "where dy crosses target_dy_px, and the closest point. Ends at the last point: "
-            "going to the chosen angle is a separate move, approached from the same side "
-            "(approach_from). At most 20 moves."
+            "table (readback, settled edge, dy_px vs the rotation reference nearest this "
+            "LL Z), the readbacks where dy crosses target_dy_px, and the closest point. "
+            "finish_at (a readback, or \"crossing\") then goes there under the same "
+            "approval, approached from the sweep's side with an overtravel of at least "
+            "1.5 deg (the ll_rot backlash is ~1.2 deg), and reports the reading there "
+            "(finish). Without it the sweep ends at the last point. At most 20 moves."
         ),
         input_schema={
             "type": "object",
@@ -244,11 +253,19 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
                 "start": {"type": "number", "description": "first sweep point (ll_rot readback)"},
                 "stop": {"type": "number", "description": "last sweep point"},
                 "step_deg": {"type": "number", "description": "default 0.5"},
-                "overtravel_deg": {"type": "number", "description": "default 0.5"},
+                "overtravel_deg": {"type": "number",
+                                   "description": ("default 1.5 (more than the ~1.2 deg "
+                                                   "ll_rot backlash)")},
                 "target_dy_px": {"type": "number",
                                  "description": ("dy to look for; default 0 (about +0.45 "
                                                  "with a peg in the hole, 2026-12-17)")},
                 "rationale": {"type": "string"},
+                "finish_at": {
+                    "type": ["number", "string"],
+                    "description": ("optional: a readback, or \"crossing\" (the single "
+                                    "crossing of target_dy_px) to end the sweep at, "
+                                    "approached from the sweep's side"),
+                },
             },
             "required": ["step", "start", "stop"],
         },
@@ -257,8 +274,10 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
         try:
             return result(await get_session().rotation_sweep(
                 str(args["step"]), float(args["start"]), float(args["stop"]),
-                float(args.get("step_deg", 0.5)), float(args.get("overtravel_deg", 0.5)),
-                float(args.get("target_dy_px", 0.0)), str(args.get("rationale", ""))))
+                float(args.get("step_deg", 0.5)),
+                float(args.get("overtravel_deg", LL_ROT_MIN_OVERTRAVEL_DEG)),
+                float(args.get("target_dy_px", 0.0)), str(args.get("rationale", "")),
+                _finish_arg(args.get("finish_at"))))
         except ValueError as exc:
             return error(f"bad sweep: {exc}")
         except Exception as exc:  # noqa: BLE001
@@ -302,10 +321,14 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "teach_template: save the dock profile as the alignment template for a hole "
             "(e.g. 'face_a.hole1'), best while that hole's pin is engaged on the grabber. "
             "teach_rotation_ref: save the dock edge height as the rotation reference for a "
-            "face (e.g. 'face_a'), grabber parked, at an ll_rot the grabber is known to pass "
-            "the flange at. With a reference, observations made with the grabber parked "
-            "include `rotation` (edge dy_px vs the reference, est_offset_deg, suggest_ll_rot; "
-            "provisional calibration). No hardware moves."
+            "face and hole (e.g. 'face_a.hole2'), grabber parked, at an ll_rot the grabber "
+            "is known to pass that hole's flange at, approached with the backlash taken up "
+            "(overtravel first); put what was in the hole in `note`. The edge is not "
+            "parallel to the LL Z travel, so each hole needs its own reference. With a "
+            "reference within 1 mm of the current LL Z, observations made with the grabber "
+            "parked include `rotation` (edge dy_px vs that reference, est_offset_deg, "
+            "suggest_ll_rot; provisional calibration); farther away the reading is flagged "
+            "ref_ll_z_mismatch and gives no estimate. No hardware moves."
         ),
         input_schema={
             "type": "object",
@@ -314,6 +337,9 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
                 "set_baseline": {"type": "boolean"},
                 "teach_template": {"type": "string"},
                 "teach_rotation_ref": {"type": "string"},
+                "note": {"type": "string",
+                         "description": "with teach_rotation_ref: conditions (hole load, "
+                                        "approach)"},
             },
         },
     )
@@ -322,7 +348,7 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             return result(await get_session().observe(
                 str(args.get("label") or "observe"), bool(args.get("set_baseline")),
                 args.get("teach_template") or None,
-                args.get("teach_rotation_ref") or None))
+                args.get("teach_rotation_ref") or None, str(args.get("note") or "")))
         except Exception as exc:  # noqa: BLE001
             return error(f"observe failed: {exc}")
 
@@ -401,6 +427,17 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
 
 AXIS_KEYS = ("ll_z", "ll_rot", "grabber_rot", "grabber_z", "theta")
 COMMAND_KEYS = ("gripper_open", "gripper_close", "gate_open", "gate_close")
+
+
+def _finish_arg(raw: Any) -> float | str | None:
+    """finish_at: absent/null, "crossing", or a readback (number or numeric string)."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, str):
+        if raw.strip().lower() == "crossing":
+            return "crossing"
+        return float(raw)
+    return float(raw)
 
 
 def parse_sequence(args: dict) -> list[SequenceItem]:

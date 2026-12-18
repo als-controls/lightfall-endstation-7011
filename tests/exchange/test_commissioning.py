@@ -190,7 +190,10 @@ def test_status_includes_taught_values(io, tmp_path):
 
 def test_status_carries_slot_hints(io, tmp_path):
     status = run(_session(io, ScriptedOperator(), tmp_path).status())
-    assert status["slot_hints"][1]["ll_z"] == 132.0
+    assert status["slot_hints"][1]["ll_z"] == 120.544
+    assert status["slot_hints"][2]["ll_z"] == 133.144
+    assert status["hole_pitch_mm"] == 12.60
+    assert status["ll_rot_min_overtravel_deg"] >= status["ll_rot_backlash_deg"]
     assert status["face_exchange_angles"]["A"] == -270.0
 
 
