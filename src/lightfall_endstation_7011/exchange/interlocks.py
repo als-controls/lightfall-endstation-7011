@@ -99,6 +99,8 @@ def check(action: Action, state: MachineState, config: ExchangeConfig) -> Verdic
                 f"the dock may only move with the grabber at or below "
                 f"{lim.grabber_clearance_mm} mm (grabber Z is {grabber_z:.3f})"
             )
+        if action.axis == "ll_rot":
+            violations += _face_change_rule(current, action.target, state, config)
         if action.axis == "theta" and not grabber_clear:
             violations.append(
                 f"theta may only turn with the grabber at or below "
@@ -172,6 +174,30 @@ def _grabber_z_rules(
 def _angle_diff(a: float, b: float) -> float:
     """Smallest absolute difference between two angles in degrees (mod 360)."""
     return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def _face_change_rule(current: float, target: float, state: MachineState,
+                      config: ExchangeConfig) -> list[str]:
+    """With a peg possibly on the grabber, turn the dock between faces only when clear."""
+    lim = config.limits
+    if state.flags.get("gripper_open_cmd") is True:
+        return []
+    tol = lim.face_hold_tol_deg
+    for a in lim.face_exchange_angles.values():
+        if _angle_diff(current, a) <= tol and _angle_diff(target, a) <= tol:
+            return []  # staying at one face (rotation sweeps, re-approaches)
+    ll_z = state.positions.get("ll_z")
+    if ll_z is not None and ll_z <= lim.dock_clear_ll_z_mm:
+        return []
+    held = ("the gripper is commanded closed" if state.flags.get("gripper_open_cmd") is False
+            else "the gripper command is unreadable")
+    where = "unreadable" if ll_z is None else f"{ll_z:.3f}"
+    return [
+        f"{held}, so a peg may be on the grabber: the dock may only turn more than "
+        f"{tol:g} deg away from a face exchange angle with LL Z at or below "
+        f"{lim.dock_clear_ll_z_mm} (dock clear of the grabber axis); LL Z is {where}. "
+        "Move the dock clear first, change face there, then bring it back"
+    ]
 
 
 def _exchange_angle_rule(state: MachineState, config: ExchangeConfig) -> list[str]:

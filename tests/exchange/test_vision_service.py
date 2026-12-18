@@ -354,3 +354,13 @@ def test_roll_is_only_compared_with_the_grabber_parked(tmp_path):
     assert "roll_change_deg" not in obs["camera"]  # the dock may be loaded: no roll check
     assert obs["camera"]["ok"] is True  # zoom still checked
 
+
+
+def test_face_at_labels_exchange_angles():
+    from lightfall_endstation_7011.exchange.vision_service import face_at
+
+    assert face_at(-268.485) == "A"
+    assert face_at(90.0) == "A"
+    assert face_at(-178.5) == "B"
+    assert face_at(-90.0) is None
+    assert face_at(None) is None

@@ -102,8 +102,17 @@ SLOT_HINTS: dict[int, SlotHint] = {
     3: SlotHint(3, "A", 145.744, (157.7, 161.0),
                 "pitch estimate from hole 2 (+12.60), BEYOND the 140 ll_z soft limit; log "
                 "range 2026-04..07 in the old frame"),
-    4: SlotHint(4, "B", 139.5, None, "2024-12/2025-04 only (139.0-140.0), older frame"),
-    5: SlotHint(5, "B", None, None, "never logged"),
+    # Hole 4 sits on face B between holes 1 and 2 along LL Z (Ron, 2026-12-18), so the
+    # estimate is hole 1 + half a pitch. The only logged value (139.5, 2024-12/2025-04)
+    # is from an older frame and does not convert to anything between holes 1 and 2:
+    # find the slot by eye in face B's slot view (ll_rot -90) before the first climb.
+    4: SlotHint(4, "B", 126.844, None,
+                "ESTIMATE hole 1 + pitch/2 (Ron 2026-12-18: between holes 1 and 2, on face "
+                "B); never transferred in today's frame; log range 2024-12/2025-04 is in an "
+                "older frame (139.0-140.0) and does not convert"),
+    # By the same logic hole 5 is probably between holes 2 and 3 (~139.4, just inside the
+    # 140 soft limit); never logged, so no hint until it is seen.
+    5: SlotHint(5, "B", None, None, "never logged (probably between holes 2 and 3)"),
 }
 
 # Dock rotation that points each face's pegs down at the grabber. The 2026-10-20 log
@@ -113,6 +122,12 @@ SLOT_HINTS: dict[int, SlotHint] = {
 # toward the camera at -90, down at -180. Both down angles are derived from what was
 # seen at 0/-90/-180; confirm each by eye on first use. The interlocks only allow the
 # grabber to rise out of park at one of these angles (mod 360).
+# Face B has never been used for a transfer in this frame. Face A passes the flange at
+# readback -268.485 since Ron's 2026-12-18 ll_rot offset (1.5 deg from nominal), so if the
+# faces are exactly 90 deg apart face B passes near -178.5; only a parked sweep and the
+# operator's eye can establish it. Note: face B's exchange angle is face A's slot view, so
+# at -180 cam-LL looks into face A (pegs in holes 1-3 point at the camera) while face B
+# points down at the grabber.
 FACE_EXCHANGE_ANGLES: dict[str, float] = {"A": -270.0, "B": -180.0}
 
 # ll_rot backlash (2026-12-17/18, from the dock edge in cam-LL): a reversal of up to ~1.2
@@ -180,6 +195,15 @@ class Limits:
     face_exchange_angles: dict[str, float] = field(
         default_factory=lambda: dict(FACE_EXCHANGE_ANGLES))
     exchange_angle_tol_deg: float = 2.5
+    # Face changes with a peg possibly held (gripper commanded closed or unreadable): the
+    # dock may only turn more than face_hold_tol_deg away from a face exchange angle with
+    # LL Z at or below dock_clear_ll_z_mm (the dock's near end ~8 mm from the grabber
+    # axis, 2026-12-17), so a 90 deg turn never sweeps the dock's corners past a held pin
+    # (tip ~5.8 mm below the underside at park). Rotation sweeps stay within the
+    # tolerance. Added 2026-12-18 for hole 4 (face B), the first planned face change with
+    # a peg on the grabber.
+    dock_clear_ll_z_mm: float = 106.5
+    face_hold_tol_deg: float = 5.0
 
 
 # Steps promoted to "one approval per step" on the trust ladder: exchange_propose_sequence

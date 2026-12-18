@@ -156,3 +156,43 @@ def test_step_limit_slack_absorbs_readback_noise():
     # ll_z max_step 15: a 15.00005 step from a noisy readback passes, 15.01 does not
     assert check(AxisMove("ll_z", 144.6 - 15.00005), _state(), CFG).allowed
     assert not check(AxisMove("ll_z", 144.6 - 15.01), _state(), CFG).allowed
+
+
+# --- face changes with a peg possibly held (hole 4, face B; 2026-12-18) ---------------
+
+def _closed(state):
+    return _flags(state, gripper_open_cmd=False)
+
+
+def test_face_change_over_axis_refused_with_gripper_closed():
+    st = _closed(_state(ll_z=126.8, ll_rot=-268.5))
+    verdict = check(AxisMove("ll_rot", -180.0), st, CFG)
+    assert not verdict.allowed
+    assert any("dock clear" in v for v in verdict.violations)
+
+
+def test_face_change_refused_when_gripper_command_unreadable():
+    st = _flags(_state(ll_z=126.8, ll_rot=-268.5), gripper_open_cmd=None)
+    assert not check(AxisMove("ll_rot", -180.0), st, CFG).allowed
+
+
+def test_face_change_at_clear_position_allowed_with_peg():
+    st = _closed(_state(ll_z=6.0, ll_rot=-268.5))
+    assert check(AxisMove("ll_rot", -180.0), st, CFG).allowed
+
+
+def test_face_change_over_axis_allowed_with_gripper_open():
+    # empty grabber: the slot view (-180) at a hole is routine
+    assert check(AxisMove("ll_rot", -180.0), _state(ll_z=133.1, ll_rot=-268.5), CFG).allowed
+
+
+@pytest.mark.parametrize("cur,target", [(-268.5, -271.7), (-271.7, -268.485),
+                                        (-180.0, -176.5), (-176.0, -181.5), (90.0, 88.0)])
+def test_rotation_sweeps_at_one_face_allowed_with_peg_over_axis(cur, target):
+    st = _closed(_state(ll_z=126.8, ll_rot=cur))
+    assert check(AxisMove("ll_rot", target), st, CFG).allowed
+
+
+def test_leaving_a_face_by_more_than_the_hold_tolerance_refused_with_peg():
+    st = _closed(_state(ll_z=126.8, ll_rot=-270.0))
+    assert not check(AxisMove("ll_rot", -262.0), st, CFG).allowed

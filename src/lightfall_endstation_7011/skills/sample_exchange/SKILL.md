@@ -51,7 +51,11 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   - hole 2: 133.144 (found by eye in the slot view by Ron, confirmed by the first hole-2
     insertion);
   - hole pitch 12.60 mm, not 12 (the log centres agree: 132.0 → 144.6);
-  - hole 3: about 145.7, beyond the 140 LL Z soft limit.
+  - hole 3: about 145.7, beyond the 140 LL Z soft limit;
+  - hole 4 (face B): **between holes 1 and 2** (Ron, 2026-12-18), so about 126.84
+    (hole 1 + half a pitch). An estimate: never transferred in this frame, and the
+    logged 139.5 is from an older frame that does not convert. Find it by eye in face
+    B's slot view (-90) first. Hole 5 is probably between holes 2 and 3 (~139.4).
 
   `ll_z` repeated to ~0.03 mm over a 12.6 mm round trip on 2026-12-18. Templates
   `face_a.hole1` and `face_a.hole2` (both pin-engaged) align the dock from the camera;
@@ -62,8 +66,18 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   in today's frame).** Face A (holes 1–3): back at `ll_rot` 0, UP at -90, toward the
   Load Lock Cam at -180 (slot view, taught), down at -270 (= +90, exchange angle).
   Face B (holes 4–5): up at 0, toward the camera at -90, down at -180. The down angles
-  are derived; confirm each by eye on first use. `ll_rot` moves are limited to 95° each,
-  so 180° turns go in two moves. The interlocks only let the grabber rise out of park
+  are derived; confirm each by eye on first use. Face B has never been used in this
+  frame: with Ron's 2026-12-18 offset (face A passes at -268.485, 1.5° from nominal) it
+  probably passes near -178.5, but only a parked sweep and the operator decide. At -180
+  the Load Lock Cam looks into face A (pegs in holes 1-3 point at the camera), so the
+  dock edge it sees is face A's plate edge (≈857 px, not ≈844), the notch zoom check is
+  not available (it reports nothing, not a failure), and no face A template or rotation
+  reference applies: face B needs its own baseline, sweep curve, template
+  (`face_b.hole4`) and reference. `ll_rot` moves are limited to 95° each,
+  so 180° turns go in two moves. **Face changes with a peg on the grabber** happen at
+  the clear position: with the gripper commanded closed (or unreadable) the interlocks
+  refuse an `ll_rot` move that leaves ±5° of a face exchange angle unless LL Z ≤ 106.5
+  (2026-12-18, for the first hole-4 transfer). The interlocks only let the grabber rise out of park
   within 2.5° (mod 360) of a face exchange angle. On 2026-12-17 face A
   only passed the flange at -268.06 (1.94° from -270), found by hand; -269.05 still
   collided. On 2026-12-18 Ron offset the `ll_rot` zero on purpose and the camera sweep

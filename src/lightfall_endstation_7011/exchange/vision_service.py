@@ -34,6 +34,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from lightfall_endstation_7011.exchange.config import FACE_EXCHANGE_ANGLES
 from lightfall_endstation_7011.exchange.interlocks import MachineState
 from lightfall_endstation_7011.exchange.vision import llcam
 
@@ -449,10 +450,31 @@ def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
     if aligns:
         obs["align"] = aligns
 
+    face = face_at(pos.get("ll_rot"))
+    if face is not None:
+        obs["face"] = face
     rot = rotation_reading(edge.y, edge.over_axis, pos, store.rotation_refs, parked_mm)
     if rot is not None:
         obs["rotation"] = rot
+    elif parked and edge.over_axis and edge.y is not None and pos.get("ll_rot") is not None:
+        warnings.append(
+            f"no rotation reference near ll_rot {pos['ll_rot']:.2f}"
+            + (f" (face {face})" if face else "")
+            + ": rotation not measured; sweep with the grabber parked, and teach one "
+            "(teach_rotation_ref) once the grabber has passed this hole's flange")
     return obs
+
+
+# Within this of a face's nominal exchange angle the observation is labelled with that
+# face (the ll_rot readback may be offset by a degree or two, see FACE_EXCHANGE_ANGLES).
+FACE_LABEL_TOL_DEG = 10.0
+
+
+def face_at(ll_rot: float | None,
+            angles: dict[str, float] | None = None) -> str | None:
+    """Which face points down at the grabber at this ll_rot readback, if any."""
+    if ll_rot is None:
+        return None
     angles = FACE_EXCHANGE_ANGLES if angles is None else angles
     for k, a in angles.items():
         d = _angle_diff(ll_rot, a)
