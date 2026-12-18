@@ -15,7 +15,7 @@ from lightfall.plugins.tool_plugin import ToolPlugin
 from lightfall.utils.logging import logger
 
 from lightfall_endstation_7011.exchange.commissioning import SequenceItem
-from lightfall_endstation_7011.exchange.config import ExchangeConfig
+from lightfall_endstation_7011.exchange.config import ExchangeConfig, manual_commands_from_env
 from lightfall_endstation_7011.exchange.interlocks import AxisMove, CommandAction
 from lightfall_endstation_7011.exchange.journal import Journal
 from lightfall_endstation_7011.exchange.procedure import PROCEDURES
@@ -41,7 +41,7 @@ def _default_session():
     from lightfall_endstation_7011.exchange.vision.bcs_camera import BcsVideoClient
     from lightfall_endstation_7011.exchange.vision_service import VisionService
 
-    config = ExchangeConfig()
+    config = ExchangeConfig(manual_commands=manual_commands_from_env())
     io = CatalogIO(config, DeviceCatalog.get_instance, call_main=run_on_main_thread)
     vision = VisionService(BcsVideoClient(), journal_path().parent / "vision",
                            clearance_mm=config.limits.grabber_clearance_mm)
@@ -146,13 +146,21 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "misses its target or is marked not as expected, or when the optional camera "
             "`guard` trips (deflection limits, grabber mismatch, or a stop_when condition "
             "such as seated/released reached). Read the per-action results before proposing "
-            "more. At most 20 actions."
+            "more. At most 20 actions. approval=\"per_step\": ONE approval dialog for the "
+            "whole queue and ONE verdict at the end, only for motor moves in steps the "
+            "operator promoted (dock_to_hole, clear_dock, ret_dock_to_hole, ret_retract); "
+            "interlocks, readback, camera and guard still run on every move."
         ),
         input_schema={
             "type": "object",
             "properties": {
                 "step": {"type": "string",
                          "description": "default procedure step id for every action"},
+                "approval": {
+                    "type": "string", "enum": ["per_action", "per_step"],
+                    "description": ("default per_action; per_step = one approval and one "
+                                    "verdict for the queue (promoted steps only)"),
+                },
                 "actions": {
                     "type": "array",
                     "minItems": 1,
@@ -203,7 +211,13 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
         except (KeyError, TypeError, ValueError) as exc:
             return error(f"bad sequence: {exc}")
         try:
-            return result(await session.propose_sequence(items, guard=guard))
+            approval = str(args.get("approval") or "per_action")
+            if approval not in ("per_action", "per_step"):
+                return error(f"bad sequence: unknown approval {approval!r}")
+            return result(await session.propose_sequence(
+                items, guard=guard, batch=(approval == "per_step")))
+        except ValueError as exc:
+            return error(f"bad sequence: {exc}")
         except Exception as exc:  # noqa: BLE001
             return error(f"sequence failed: {exc}")
 
@@ -244,7 +258,11 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "set_baseline: teach the dock rest position (grabber must be parked). "
             "teach_template: save the dock profile as the alignment template for a hole "
             "(e.g. 'face_a.hole1'), best while that hole's pin is engaged on the grabber. "
-            "No hardware moves."
+            "teach_rotation_ref: save the dock edge height as the rotation reference for a "
+            "face (e.g. 'face_a'), grabber parked, at an ll_rot the grabber is known to pass "
+            "the flange at. With a reference, observations made with the grabber parked "
+            "include `rotation` (edge dy_px vs the reference, est_offset_deg, suggest_ll_rot; "
+            "provisional calibration). No hardware moves."
         ),
         input_schema={
             "type": "object",
@@ -252,6 +270,7 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
                 "label": {"type": "string", "description": "short tag for the saved frame"},
                 "set_baseline": {"type": "boolean"},
                 "teach_template": {"type": "string"},
+                "teach_rotation_ref": {"type": "string"},
             },
         },
     )
@@ -259,7 +278,8 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
         try:
             return result(await get_session().observe(
                 str(args.get("label") or "observe"), bool(args.get("set_baseline")),
-                args.get("teach_template") or None))
+                args.get("teach_template") or None,
+                args.get("teach_rotation_ref") or None))
         except Exception as exc:  # noqa: BLE001
             return error(f"observe failed: {exc}")
 

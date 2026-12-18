@@ -141,3 +141,44 @@ def test_write_access_only_counts_once_connected(sig, expected):
     from lightfall_endstation_7011.exchange.hardware import _write_access
 
     assert _write_access(sig, timeout=0.1) is expected
+
+
+class _DeadSig:
+    """An EPS flag that never connects: every get() costs the full timeout."""
+
+    connected = False
+
+    def __init__(self):
+        self.gets = 0
+
+    def get(self, timeout=None):
+        self.gets += 1
+        raise TimeoutError("not connected")
+
+
+def test_dead_flags_are_not_waited_on_every_snapshot():
+    dead = _DeadSig()
+    cfg = ExchangeConfig()
+    io = CatalogIO(cfg, lambda: _Catalog(), signal_factory=lambda pv: dead)
+    first = io.snapshot()
+    assert all(v is None for v in first.flags.values())
+    n = dead.gets
+    assert n == len(cfg.flags)
+    io.snapshot()
+    io.snapshot()
+    assert dead.gets == n  # later snapshots return "unknown" at once
+    dead.connected = True  # channel came up: read again
+    io.snapshot()
+    assert dead.gets == 2 * n
+
+
+def test_preflight_retries_dead_flags_and_reports_the_address_list(monkeypatch):
+    monkeypatch.setenv("EPICS_CA_ADDR_LIST", "192.168.10.255")
+    dead = _DeadSig()
+    cfg = ExchangeConfig()
+    io = CatalogIO(cfg, lambda: _Catalog(), signal_factory=lambda pv: dead)
+    io.snapshot()
+    n = dead.gets
+    report = io.preflight()
+    assert dead.gets >= 2 * n
+    assert report["ca_addr_list"] == "192.168.10.255"

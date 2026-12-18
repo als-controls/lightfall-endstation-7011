@@ -264,3 +264,107 @@ def test_sequence_size_limits(io, tmp_path):
         run(s.propose_sequence([]))
     with pytest.raises(ValueError):
         run(s.propose_sequence(_seq(*[144.0] * (MAX_SEQUENCE + 1))))
+
+
+def test_manual_commands_pass_preflight_and_refuse_command_proposals(io, tmp_path):
+    from lightfall_endstation_7011.exchange.config import ExchangeConfig
+    for key in io.preflight_report["commands"]:
+        io.preflight_report["commands"][key]["write_access"] = False
+    op = ScriptedOperator()
+    config = ExchangeConfig(manual_commands=frozenset(io.preflight_report["commands"]))
+    s = CommissioningSession(io, op, Journal(tmp_path / "j.jsonl"), config,
+                             run_blocking=_direct)
+    out = run(s.preflight())
+    assert out["passed"] and len(out["warnings"]) == 4
+    res = run(s.propose("ret_release", CommandAction("gripper_open"), "release the peg"))
+    assert res["decision"] == "refused" and "by hand" in res["violations"][0]
+    assert not op.asked
+
+
+# --- one approval per step (promoted steps) -------------------------------------------
+
+
+def _clear_queue(*targets, step="clear_dock"):
+    return [SequenceItem(step, AxisMove("ll_z", t), f"out {t}") for t in targets]
+
+
+def test_batch_queue_asks_once_and_gives_one_verdict(io, tmp_path):
+    op = ScriptedOperator([("approved", "go"), ("ok", "all clear")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_clear_queue(130.0, 115.0, 100.0), batch=True))
+    assert io.moves == [("ll_z", 130.0), ("ll_z", 115.0), ("ll_z", 100.0)]
+    assert [r.kind for r in op.asked] == ["move", "outcome"]
+    assert len(op.asked[0].lines) == 4  # three moves plus the "still checked" note
+    assert out["approval"] == "per_step" and out["completed"] == 3
+    assert out["stop_reason"] is None
+    moves = [e for e in s.journal.entries() if e["kind"] == "move"]
+    assert len(moves) == 3 and all(e["approval"] == "batch" for e in moves)
+    assert all(e["outcome"] == "ok" for e in moves)
+    assert moves[0]["feedback"] == "go" and moves[-1]["outcome_feedback"] == "all clear"
+    report = s.report()["steps"]["clear_dock"]
+    assert report["executed"] == 3 and report["streak"] == 3
+
+
+def test_batch_only_for_promoted_steps(io, tmp_path):
+    op = ScriptedOperator()
+    s = _session(io, op, tmp_path)
+    with pytest.raises(ValueError, match="promoted"):
+        run(s.propose_sequence(_clear_queue(140.0, step="align_slot"), batch=True))
+    with pytest.raises(ValueError, match="motor moves"):
+        run(s.propose_sequence(
+            [SequenceItem("ret_retract", CommandAction("gripper_open"), "x")], batch=True))
+    assert op.asked == [] and io.moves == []
+
+
+def test_batch_rechecks_interlocks_before_every_move(io, tmp_path):
+    def raise_grabber(fake):
+        fake.state = replace(fake.state, positions={**fake.state.positions, "grabber_z": 10.0})
+
+    # snapshots: approval check, item 1 check, item 1 after, item 2 check (grabber up)
+    io.on_snapshot = [lambda f: None, lambda f: None, lambda f: None, raise_grabber]
+    op = ScriptedOperator([("approved", ""), ("not_ok", "stopped early")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_clear_queue(130.0, 115.0, 100.0), batch=True))
+    assert io.moves == [("ll_z", 130.0)]
+    assert out["stopped_at"] == 2 and "refused by the interlocks" in out["stop_reason"]
+    assert [r.kind for r in op.asked] == ["move", "outcome"]
+    assert "STOPPED" in op.asked[1].lines[-1]
+
+
+def test_batch_rejection_runs_nothing(io, tmp_path):
+    op = ScriptedOperator([("rejected", "not now")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_clear_queue(130.0, 115.0), batch=True))
+    assert io.moves == [] and out["stop_reason"] == "operator decision: rejected"
+    assert [e["decision"] for e in s.journal.entries() if e["kind"] == "move"] == ["rejected"]
+
+
+def test_batch_refused_up_front_never_asks(io, tmp_path):
+    io.state = replace(io.state, positions={**io.state.positions, "grabber_z": 12.0})
+    op = ScriptedOperator()
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_clear_queue(130.0), batch=True))
+    assert op.asked == [] and io.moves == [] and "refused" in out["stop_reason"]
+
+
+def test_batch_guard_stops_queue_then_asks_verdict(io, tmp_path):
+    calls = []
+
+    async def guard(record):
+        calls.append(record["action"]["target"])
+        return "dock moved" if len(calls) == 2 else None
+
+    op = ScriptedOperator([("approved", ""), ("ok", "")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_clear_queue(130.0, 115.0, 100.0), guard=guard, batch=True))
+    assert io.moves == [("ll_z", 130.0), ("ll_z", 115.0)]
+    assert out["stop_reason"] == "guard: dock moved" and out["stopped_at"] == 2
+    assert [r.kind for r in op.asked] == ["move", "outcome"]
+
+
+def test_batch_not_ok_verdict_breaks_the_streak(io, tmp_path):
+    op = ScriptedOperator([("approved", ""), ("not_ok", "it hit something")])
+    s = _session(io, op, tmp_path)
+    out = run(s.propose_sequence(_clear_queue(130.0, 115.0), batch=True))
+    assert out["stop_reason"] == "operator outcome: not_ok" and out["completed"] == 0
+    assert s.report()["steps"]["clear_dock"]["streak"] == 0

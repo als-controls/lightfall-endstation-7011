@@ -10,7 +10,7 @@ slot visually, then rotate back to the exchange orientation.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,29 @@ class Step:
         return asdict(self)
 
 
+# Rotation check, in both procedures (return_to_ll's copy is ret_check_rotation).
+# Added 2026-12-17 for the next run, where the operator deliberately offsets ll_rot: the
+# grabber only passed hole 1's flange at ll_rot -268.06, and a ~1 deg error collided. The
+# side camera cannot see the peg tilt along its line of sight, but the dock's lit
+# underside edge moves with rotation (848.05 px at -270, 846.97 at -269.05, ~843.0 at
+# -268.06, camera fixed to 0.25 px), so the edge height against a reference taught at the
+# known-good angle is a rotation reading (exchange_observe: rotation).
+CHECK_ROTATION = Step(
+    "check_rotation", "ll", "Check the dock rotation from the image",
+    "ll_rot readbacks can be offset; the peg must point straight down at the grabber.",
+    ("grabber parked, dock over the axis at the face exchange angle",
+     "exchange_observe: rotation[face] (dock edge vs the reference taught at the "
+     "known-good angle): dy_px, est_offset_deg",
+     "if it is off: small ll_rot moves (grabber parked) until dy_px is within noise "
+     "(about ±0.4 px); if outside the calibrated range, a parked sweep in 0.5 deg steps "
+     "first"),
+    "Dock edge back at the reference height (|dy| ≲ 0.4 px); the operator agrees the peg "
+    "points straight down (ideally from a second view).",
+    "Camera-only once the edge-vs-angle curve is calibrated over the offsets in use; "
+    "evidence from this step decides whether a rotation error can be found without a "
+    "collision.",
+)
+
 LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "precheck", "ll", "Check the starting state",
@@ -36,6 +59,15 @@ LOAD_FROM_LL: tuple[Step, ...] = (
         "Grabber parked (lower stop, about 4.0 mm, parked switch ON), gripper open, no peg on "
         "the grabber.",
         "Fully automatable: read-only checks with fixed pass conditions.",
+    ),
+    Step(
+        "dock_to_hole", "ll", "Bring the dock over the grabber",
+        "Move the dock from the clear position to near the target hole, grabber parked.",
+        ("ll_z from the clear position toward the hole hint (hole 1: ~120.5 on 2026-12-17), "
+         "≤15 mm moves (one approval per queue: approval=\"per_step\")",),
+        "Dock over the grabber axis; nothing touches (grabber parked).",
+        "Long, clear moves under the interlocks; promoted to one approval per step "
+        "(Ron, 2026-12-17).",
     ),
     Step(
         "rotate_to_slot_view", "ll", "Rotate the dock to the slot view",
@@ -61,6 +93,7 @@ LOAD_FROM_LL: tuple[Step, ...] = (
         "Peg flange hanging below the holder, centred over the grabber.",
         "Single move; verify rotation returned (alignment template in the exchange view).",
     ),
+    CHECK_ROTATION,
     Step(
         "approach", "ll", "Raise the grabber to the peg",
         "Bring the prongs around the flange without pushing the dock too far.",
@@ -142,6 +175,7 @@ RETURN_TO_LL: tuple[Step, ...] = (
         "Dock over the axis; the pin tip ~5.8 mm below the dock underside.",
         "Taught moves plus the dock-over-axis check; the baseline is automatic.",
     ),
+    replace(CHECK_ROTATION, id="ret_check_rotation"),
     Step(
         "ret_align", "ll", "Line the hole up with the pin",
         "LL Z does not reproduce: correct it from the image, not the encoder.",

@@ -13,7 +13,11 @@ Two things are taught and kept on disk:
   pose, because the underside height in the image depends on the dock rotation;
 - **alignment templates**: the dock's horizontal profile with a given hole on the
   grabber axis, keyed e.g. ``face_a.hole1``. The best moment to teach one is while that
-  hole's pin is engaged on the grabber (it is aligned by definition).
+  hole's pin is engaged on the grabber (it is aligned by definition);
+- **rotation references**: the dock underside height with the grabber parked at the
+  ll_rot that is known to work for a face (keyed ``face_a``). The edge moves with
+  rotation, so its height against the reference is a rotation reading that does not
+  depend on the ll_rot readback (which may be offset).
 
 :func:`check_guard` turns an observation into a reason to stop a queue.
 """
@@ -37,6 +41,25 @@ class FrameSource(Protocol):
 
 # Pose tolerance for using a baseline or template taught at another pose.
 POSE_TOL = {"ll_z": 0.05, "ll_rot": 0.05}
+# Hole templates measure the dock's horizontal position, which rotation hardly changes
+# (score 0.97 at 2 deg off vs 0.99 on): use them within this of the template's ll_rot
+# readback, so they still work after an ll_rot offset change (report the difference).
+TEMPLATE_ROT_TOL = 5.0
+
+# Dock edge height vs rotation, relative to the known-good angle, for the rotation
+# estimate: (ll_rot - good, edge_y - reference edge_y) in (deg, px). PROVISIONAL, 3 points
+# from 2026-12-17 frames with nothing touching the dock and the camera fixed to 0.25 px,
+# against the seeded face_a reference (842.79 px, parked at -268.06 after the return):
+# -270 (848.05 px), -269.05 (846.97), -268.06 (the angle where the grabber passed hole 1's
+# flange; other frames there read +0.35/+0.38). Unknown outside this range (positive
+# offsets unmeasured, and the curve flattens towards -270, so it may turn over). Re-derive
+# from a parked sweep (procedure step check_rotation) after re-teaching the reference.
+ROTATION_CURVES: dict[str, list[tuple[float, float]]] = {
+    "face_a": [(-1.94, 5.26), (-0.99, 4.18), (0.0, 0.0)],
+}
+# Edge-height noise between frames at the same angle (0.36 px between the peg on the
+# grabber and the peg seated in its hole, 2026-12-17): below this the rotation is "on".
+ROTATION_NOISE_PX = 0.4
 
 
 @dataclass
@@ -66,12 +89,24 @@ class Template:
 
 
 @dataclass
+class RotationRef:
+    face: str
+    dock_y: float
+    ll_rot: float
+    ll_z: float
+    t: float
+    frame: str = ""
+    note: str = ""
+
+
+@dataclass
 class VisionStore:
-    """Baselines and templates, persisted as JSON in ``data_dir``."""
+    """Baselines, templates and rotation references, persisted as JSON in ``data_dir``."""
 
     path: Path
     baselines: list[Baseline] = field(default_factory=list)
     templates: dict[str, Template] = field(default_factory=dict)
+    rotation_refs: dict[str, RotationRef] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> "VisionStore":
@@ -80,6 +115,8 @@ class VisionStore:
             raw = json.loads(path.read_text())
             store.baselines = [Baseline(**b) for b in raw.get("baselines", [])]
             store.templates = {k: Template(**t) for k, t in raw.get("templates", {}).items()}
+            store.rotation_refs = {k: RotationRef(**r)
+                                   for k, r in raw.get("rotation_refs", {}).items()}
         return store
 
     def save(self) -> None:
@@ -87,6 +124,7 @@ class VisionStore:
         self.path.write_text(json.dumps({
             "baselines": [asdict(b) for b in self.baselines],
             "templates": {k: asdict(t) for k, t in self.templates.items()},
+            "rotation_refs": {k: asdict(r) for k, r in self.rotation_refs.items()},
         }))
 
     def baseline_for(self, positions: dict[str, Any]) -> Baseline | None:
@@ -154,6 +192,26 @@ class VisionService:
         self.store.save()
         return {"key": key, "ll_z": t.ll_z, "ll_rot": t.ll_rot, "frame": path}
 
+    def teach_rotation_ref(self, face: str, state: MachineState,
+                           note: str = "") -> dict[str, Any]:
+        """Teach the dock edge height at the ll_rot known to work for ``face``.
+
+        Grabber parked (nothing may touch the dock) and the dock over the grabber axis.
+        Teach it at an angle the grabber has actually passed the flange at."""
+        z = state.positions.get("grabber_z")
+        if z is None or z > self.clearance_mm:
+            raise ValueError(f"teach the rotation reference with the grabber parked (grabber Z {z})")
+        img, path = self._capture(f"rotation_ref_{face}")
+        edge = llcam.dock_edge(img, self.geometry)
+        if edge.y is None or not edge.over_axis:
+            raise ValueError("the dock must be over the grabber axis, with its underside in view")
+        pos = state.positions
+        r = RotationRef(face, edge.y, float(pos["ll_rot"]), float(pos["ll_z"]), time.time(),
+                        path, note)
+        self.store.rotation_refs[face] = r
+        self.store.save()
+        return asdict(r)
+
     # --- observe ----------------------------------------------------------------------
 
     def observe(self, state: MachineState, label: str = "observe",
@@ -161,7 +219,8 @@ class VisionService:
         if gripper_cmd_open is None:
             gripper_cmd_open = state.flags.get("gripper_open_cmd")
         img, path = self._capture(label)
-        obs = analyse(img, state, self.store, self.geometry, gripper_cmd_open)
+        obs = analyse(img, state, self.store, self.geometry, gripper_cmd_open,
+                      parked_mm=self.clearance_mm)
         obs.update(t=time.time(), frame=path, label=label)
         self._record(obs)
         return obs
@@ -169,7 +228,8 @@ class VisionService:
 
 def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
             g: llcam.LLCamGeometry = llcam.GEOMETRY,
-            gripper_cmd_open: bool | None = None) -> dict[str, Any]:
+            gripper_cmd_open: bool | None = None,
+            parked_mm: float = 4.5) -> dict[str, Any]:
     """Every measurement that applies to this frame and machine state."""
     pos = state.positions
     z = pos.get("grabber_z")
@@ -218,14 +278,82 @@ def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
 
     aligns = {}
     for key, t in store.templates.items():
-        if abs(t.ll_rot - (pos.get("ll_rot") or 0.0)) > POSE_TOL["ll_rot"]:
+        rot_delta = _angle_diff(pos.get("ll_rot"), t.ll_rot)
+        if rot_delta is None or abs(rot_delta) > TEMPLATE_ROT_TOL:
             continue
         a = llcam.align(np.asarray(t.profile), img, g)
         aligns[key] = {"correction_mm": round(a.correction_mm, 4),
                        "score": round(a.score, 3), "trusted": a.trusted}
+        if abs(rot_delta) > POSE_TOL["ll_rot"]:
+            aligns[key]["readback_rot_delta_deg"] = round(rot_delta, 3)
     if aligns:
         obs["align"] = aligns
+
+    rot = rotation_reading(edge.y, edge.over_axis, pos, store.rotation_refs, parked_mm)
+    if rot is not None:
+        obs["rotation"] = rot
     return obs
+
+
+def _angle_diff(a: float | None, b: float) -> float | None:
+    """a - b wrapped into [-180, 180)."""
+    if a is None:
+        return None
+    return (a - b + 180.0) % 360.0 - 180.0
+
+
+def rotation_reading(edge_y: float | None, over_axis: bool, pos: dict[str, Any],
+                     refs: dict[str, RotationRef], parked_mm: float = 4.5,
+                     curves: dict[str, list[tuple[float, float]]] | None = None,
+                     ) -> dict[str, Any] | None:
+    """Dock edge height against the rotation reference of the nearest face.
+
+    Only with the grabber parked (nothing touching the dock) and the dock over the axis.
+    ``dy_px`` > 0: the edge is lower in the image than at the reference. On the
+    provisional face A curve that means ll_rot is on the -270 side of the good angle.
+    ``est_offset_deg`` (physical rotation minus the good angle) only inside the
+    calibrated range; ``suggest_ll_rot`` is the readback that should put it back.
+    """
+    curves = ROTATION_CURVES if curves is None else curves
+    z = pos.get("grabber_z")
+    rot = pos.get("ll_rot")
+    if edge_y is None or not over_axis or not refs or z is None or z > parked_mm or rot is None:
+        return None
+    face, ref = min(refs.items(), key=lambda kv: abs(_angle_diff(rot, kv[1].ll_rot)))
+    readback_delta = _angle_diff(rot, ref.ll_rot)
+    if abs(readback_delta) > 30.0:
+        return None
+    dy = float(edge_y) - float(ref.dock_y)
+    out: dict[str, Any] = {
+        "face": face, "ref_ll_rot": round(ref.ll_rot, 3), "ref_dock_y": round(ref.dock_y, 2),
+        "dy_px": round(dy, 2), "dy_mm": round(dy / 14.5, 3),
+        "readback_delta_deg": round(readback_delta, 3),
+        "within_noise": bool(abs(dy) <= ROTATION_NOISE_PX),
+    }
+    est = _invert_curve(curves.get(face), dy)
+    if abs(dy) <= ROTATION_NOISE_PX:
+        out["est_offset_deg"] = 0.0
+    elif est is not None:
+        out["est_offset_deg"] = round(float(est), 2)
+    else:
+        out["note"] = ("edge outside the calibrated range of the rotation curve (or none for "
+                       "this face): sweep ll_rot with the grabber parked to map it")
+    if "est_offset_deg" in out:
+        out["suggest_ll_rot"] = round(float(rot) - out["est_offset_deg"], 2)
+        out["provisional"] = True
+    return out
+
+
+def _invert_curve(curve: list[tuple[float, float]] | None, dy: float) -> float | None:
+    """Angle offset for an edge change, by linear interpolation; None outside the range."""
+    if not curve or len(curve) < 2:
+        return None
+    pts = sorted(curve)
+    for (a0, y0), (a1, y1) in zip(pts, pts[1:]):
+        lo, hi = min(y0, y1), max(y0, y1)
+        if lo <= dy <= hi and y1 != y0:
+            return a0 + (dy - y0) * (a1 - a0) / (y1 - y0)
+    return None
 
 
 def summary_line(obs: dict[str, Any]) -> str:
@@ -244,6 +372,11 @@ def summary_line(obs: dict[str, Any]) -> str:
     gr = obs.get("grabber")
     if gr:
         parts.append(f"grabber {gr['z_image']:.2f} mm by image")
+    rot = obs.get("rotation")
+    if rot:
+        est = rot.get("est_offset_deg")
+        parts.append(f"rotation edge {rot['dy_px']:+.1f} px vs {rot['face']} ref"
+                     + ("" if est is None else f" (≈{est:+.2f}°)"))
     peg = obs.get("peg", {})
     if peg.get("released"):
         parts.append(f"pin clear of dock by {peg['tip_gap_mm']:.2f} mm")

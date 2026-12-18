@@ -203,3 +203,66 @@ def test_guarded_queue_stops_on_a_sudden_deflection_from_the_first_move(tmp_path
     items = [SequenceItem("align_slot", AxisMove("ll_z", t), "x") for t in (144.0, 143.0)]
     out = asyncio.run(s.propose_sequence(items, guard=QueueGuard(GuardSpec())))
     assert out["stopped_at"] == 1 and "changed +0.150" in out["stop_reason"]
+
+
+# --- rotation reference -------------------------------------------------------------
+
+
+def test_rotation_reference_reads_the_dock_edge_against_the_good_angle(tmp_path):
+    from lightfall_endstation_7011.exchange.vision_service import ROTATION_NOISE_PX
+
+    svc = _service(tmp_path, "c_park", "c_park", "base2_23")
+    with pytest.raises(ValueError, match="parked"):
+        svc.teach_rotation_ref("face_a", _state("a3_3035"))
+    ref = svc.teach_rotation_ref("face_a", _state("c_park"))
+    assert ref["ll_rot"] == pytest.approx(-268.06)
+    on = svc.observe(_state("c_park"))["rotation"]
+    assert on["within_noise"] and abs(on["dy_px"]) <= ROTATION_NOISE_PX
+    assert on["est_offset_deg"] == 0.0
+    # base2_23 was taken on the -270 side with the grabber well below the dock: treat it
+    # as parked for this reading. The edge sits lower (dy > 0) -> negative offset.
+    off_state = replace(_state("base2_23"), positions={
+        **_state("base2_23").positions, "grabber_z": 4.02})
+    off = svc.observe(off_state)["rotation"]
+    assert off["dy_px"] > 1.5 and not off["within_noise"]
+    assert off["est_offset_deg"] < 0 and off["suggest_ll_rot"] > -270.0
+    assert off["provisional"]
+    reloaded = VisionService(FixtureCamera(), tmp_path, preparer=_decode)
+    assert "face_a" in reloaded.store.rotation_refs
+
+
+def test_rotation_reading_only_when_parked_and_over_the_axis():
+    from lightfall_endstation_7011.exchange.vision_service import RotationRef, rotation_reading
+
+    refs = {"face_a": RotationRef("face_a", 843.0, -268.06, 120.5, 0.0)}
+    pos = {"grabber_z": 4.02, "ll_rot": -268.06}
+    assert rotation_reading(843.1, True, pos, refs) is not None
+    assert rotation_reading(843.1, True, pos | {"grabber_z": 12.0}, refs) is None
+    assert rotation_reading(843.1, False, pos, refs) is None
+    assert rotation_reading(None, True, pos, refs) is None
+    assert rotation_reading(843.1, True, pos | {"ll_rot": -180.0}, refs) is None  # other face
+    # readback offset does not matter, only the image: a 3 deg readback change with the
+    # edge at the reference height reads as "on"
+    r = rotation_reading(843.1, True, pos | {"ll_rot": -265.06}, refs)
+    assert r["within_noise"] and r["readback_delta_deg"] == pytest.approx(3.0)
+    # beyond the calibrated range: no estimate, a note to sweep
+    far = rotation_reading(843.0 - 3.0, True, pos, refs)
+    assert "est_offset_deg" not in far and "sweep" in far["note"]
+    mid = rotation_reading(843.0 + 4.18, True, pos, refs)
+    assert mid["est_offset_deg"] == pytest.approx(-0.99, abs=0.01)
+    assert mid["suggest_ll_rot"] == pytest.approx(-267.07, abs=0.01)
+
+
+def test_hole_templates_survive_a_readback_offset(tmp_path):
+    svc = _service(tmp_path, "e3_2635", "e3_1960")
+    svc.teach_template("face_a.hole1", _state("e3_2635"))
+    shifted = replace(_state("e3_1960"), positions={
+        **_state("e3_1960").positions, "ll_rot": -266.06})
+    near = svc.observe(shifted)["align"]["face_a.hole1"]
+    assert near["trusted"] and near["readback_rot_delta_deg"] == pytest.approx(2.0)
+
+
+def test_summary_line_shows_rotation():
+    line = summary_line({"dock": {"edge_y": 845.0},
+                         "rotation": {"face": "face_a", "dy_px": 2.0, "est_offset_deg": -0.5}})
+    assert "rotation edge +2.0 px vs face_a ref (≈-0.50°)" in line

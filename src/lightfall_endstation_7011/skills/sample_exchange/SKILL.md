@@ -59,8 +59,10 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   are derived; confirm each by eye on first use. `ll_rot` moves are limited to 95° each,
   so 180° turns go in two moves. The interlocks only let the grabber rise out of park
   within 2.5° (mod 360) of a face exchange angle. On 2026-12-17 face A
-  only passed the flange at -268.06 (1.94° from -270), found by hand: the side camera
-  cannot see a rotation error that small, so ask the operator to check it from another view.
+  only passed the flange at -268.06 (1.94° from -270), found by hand; -269.05 still
+  collided. The side camera cannot see the peg tilt along its line of sight, but the dock
+  edge height reads the rotation (see Rotation check); still ask the operator to check
+  from another view.
 - **New hardware since 2026-10-20.** The gripper (larger chamfer, opens to 9 mm) and the
   dock (larger chamfers) were replaced. Grabs since then: 27.8–28.0 mm. Older grabs ran
   24.5–27.7 mm.
@@ -89,7 +91,13 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   "Camera: ..." line in the outcome dialog).
 - `exchange_propose_sequence`: a queue of up to 20 actions, each with its own dialogs,
   returning only when all are done or at the first refusal, rejection, timeout, error,
-  missed target or not-as-expected. An optional camera `guard` also stops it:
+  missed target or not-as-expected. `approval: "per_step"` asks **once** for the whole
+  queue and once for the verdict at the end; only for motor moves in the promoted steps
+  (`dock_to_hole`, `clear_dock`, `ret_dock_to_hole`, `ret_retract`; Ron, 2026-12-17:
+  "The long moves that are mostly clear should become single approval"). Every move is
+  still interlock-checked on fresh readings, read back, observed and guarded; the
+  queue stops at the first problem and the verdict dialog says why. Everything else
+  stays per action. An optional camera `guard` also stops it:
   `max_deflection_mm` (default 0.35), `max_deflection_step_mm` (0.08: new contact or a
   snag), `max_grabber_error_mm` (0.4), and `stop_when` goals (`seated`, `released`,
   `gripper_open`, `gripper_closed`, `dock_clear`) that end it as *reached*. Use queues
@@ -97,7 +105,8 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   thinking: read every result before the next queue.
 - `exchange_observe`: grab a Load Lock Cam frame and measure (see Camera guidance).
   `set_baseline` teaches the dock rest position (grabber parked); `teach_template`
-  saves a hole alignment template. No motion.
+  saves a hole alignment template; `teach_rotation_ref` (e.g. `face_a`) saves the dock
+  edge height at an ll_rot the grabber is known to pass the flange at. No motion.
 - `exchange_teach`: save a value the automation will need (operator confirms).
 - `exchange_remark`: record feedback the operator gives in chat.
 
@@ -117,7 +126,11 @@ Run `exchange_preflight` first, every session, before anything else. It confirms
   an axis missing from the catalog, no caproxy lease, or EPS request PVs reaching
   tsuru only through the read-only CA gateway `cagw-bldmz` (gripper/gate commands
   then fail; the operator can still run them from bl701scatter).
-- **Warnings:** read each to the operator and ask whether to go on. An unreadable
+- **Warnings:** read each to the operator and ask whether to go on. All EPS flags
+  unreadable with a warning naming `cagw-bldmz` means this Lightfall was started
+  without the gateway in `EPICS_CA_ADDR_LIST` (2026-12-17: started from a terminal
+  opened before `~/.bashrc` gained it); the fix is a restart from the desktop launcher
+  or a new terminal, so offer that before going on. An unreadable
   VVR1104 status usually means the PV spelling (`:isOpen` vs `:IsOpen`). Write access
   "not reported" means the first approved move is the real test of the lease.
 - **Pass:** record the operator's go-ahead with `exchange_remark` (step `precheck`).
@@ -159,6 +172,35 @@ Align slots in the **slot view**, not the exchange view:
 Ask the operator to confirm the slot is still centred after rotating back. That check is
 evidence for whether the rotation is repeatable enough to rely on.
 
+### Rotation check
+
+Steps `check_rotation` (load_from_ll, after `rotate_to_exchange`) and
+`ret_check_rotation` (return_to_ll, after `ret_dock_to_hole`). The `ll_rot` readback
+can be offset (the operator may change it on purpose to test this), so judge rotation
+from the image, never from the readback:
+1. Grabber parked, dock over the axis at the face's exchange angle. `exchange_observe`
+   returns `rotation` when a reference exists for the face: `dy_px` (dock edge vs the
+   reference; positive = edge lower in the image), `readback_delta_deg`,
+   `est_offset_deg` and `suggest_ll_rot` (provisional), or a `note` when the edge is
+   outside the calibrated range.
+2. `within_noise` (|dy| ≤ 0.4 px, about 0.1° near the good angle): rotation matches the
+   reference. Say so and also ask the operator.
+3. Otherwise propose small `ll_rot` moves (grabber parked) toward `suggest_ll_rot`,
+   observing after each, until `dy_px` is within noise. With no estimate, or when a move
+   does not change `dy_px` as expected, map the curve first: a parked sweep in 0.5°
+   steps over a few degrees either side, one observation per step. Report the table
+   (readback, dy_px) to the operator. The curve may be flat or turn over towards
+   -270, so one reading can match two angles. The sweep tells them apart.
+4. Before any climb, the operator confirms the peg points straight down, ideally from a
+   second view. Record the camera estimate and the operator's verdict side by side
+   (`exchange_remark`): this run is the first independent test of the rotation reading.
+The calibration is three points from 2026-12-17 (face A: -270 → +5.26 px,
+-269.05 → +4.18 px, -268.06 → 0, against the reference seeded at -268.06). It has not
+been tested on independent data and nothing is known for positive offsets. After a
+sweep, the curve in `vision_service.ROTATION_CURVES` should be re-derived (code change).
+If the reference itself is in doubt, re-teach it with `teach_rotation_ref` only after
+the grabber has actually passed the flange at that angle.
+
 ### Approaching the peg
 
 Above 23 mm the grabber moves in ≤2 mm steps (the interlocks enforce it; raised from
@@ -175,6 +217,19 @@ the first ≈1 mm only took up grip slack (no dip, peg did not move), then the d
 0.14–0.26 mm while ≈21 mm of pin slid out; the pin cleared the dock between 10.1 and
 9.15 mm. Keep stepping until the camera shows a gap between the pin tip and the dock,
 **not** to a fixed height (the old "24 mm" end point is far too high), then go to park.
+
+Insertion (return_to_ll, 2026-12-17, hole 1): the tip entered between 10.0 and 10.5 with
+no deflection, then friction lifted the dock +0.13 mm in one 2 mm step near 18 mm and
+held it at +0.17–0.20 mm up to the seat. The operator called that normal friction, so
+during insertion the per-step guard limit is better at 0.10–0.15 mm than 0.08. The
+camera called `seated` at 30.30 (pin out 0.10). The operator jogged on to 30.70 until
+he saw deflection, then opened the gripper. With the gripper closed and the peg
+pushed up, the image grabber height read 0.6–0.75 mm low; once open it agreed. Relax
+`max_grabber_error_mm` to about 1.0–1.5 for insertion.
+
+Upward grabber_z moves sometimes report "move failed" after ~1 s although they
+completed (26.95 and 30.1 on 2026-12-17). Check the readback and the camera, tell the
+operator, then ask before going on.
 
 ### Camera guidance
 
@@ -198,8 +253,15 @@ it was calibrated on. Trust them in that order, and say which one a decision res
 - **Seating** (`peg.rim_px`, the visible flange rim): 15 px with the prongs below the
   flange, 6 at the one operator-confirmed seat. **Provisional, n=1**: stop on it and ask
   the operator; it is not a reason to close the gripper on its own yet.
+- **Rotation** (`rotation`, dock edge height vs a face reference, grabber parked):
+  edge noise ≈0.1 px; about 4 px/° near the good angle, flattening towards -270.
+  Provisional, 3 points, not independently tested (see Rotation check).
 - **Hole alignment** (`align[<key>]`, dock profile vs a template): repeats to 0.003 mm
-  at the same LL Z; `trusted` is false beyond a few mm. Teach a template for a hole
+  at the same LL Z; `trusted` is false beyond a few mm. Templates apply within 5° of
+  their ll_rot readback (`readback_rot_delta_deg` shows the difference), so they still
+  work after an ll_rot offset change. It measures the dock, not the pin. On 2026-12-17
+  the pin's own position under the hole (pin-tip centre relative to the dock) matched
+  the extraction to about 0.004 mm, but that was an ad hoc check, not yet a reading. Teach a template for a hole
   while its pin is engaged on the grabber (aligned by definition). `face_a.hole1` was
   seeded from the 2026-12-17 extraction frames.
 - **Dock clear** (`dock.over_axis`): reliable; it says nothing about the arm's path
@@ -218,8 +280,9 @@ The operator's remarks are the most valuable output: quote them exactly in
 `exchange_remark` and connect them to the step.
 
 Trust ladder:
-- **Now:** one approval per action.
-- **Next:** one approval per step.
+- **Now:** one approval per action, except the promoted steps below.
+- **Next:** one approval per step: `dock_to_hole`, `clear_dock`, `ret_dock_to_hole`,
+  `ret_retract` since 2026-12-17 (`approval: "per_step"`).
 - **Then:** supervised automatic, stopping on any anomaly.
 - **Finally:** automatic.
 

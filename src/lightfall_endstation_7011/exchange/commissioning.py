@@ -47,8 +47,10 @@ class SequenceItem:
     rationale: str
 
 
-def stop_reason(record: dict[str, Any]) -> str | None:
-    """Why a queue must stop after this record, or None if it went cleanly."""
+def stop_reason(record: dict[str, Any], need_outcome: bool = True) -> str | None:
+    """Why a queue must stop after this record, or None if it went cleanly.
+
+    ``need_outcome=False``: inside a one-approval queue, before the operator's verdict."""
     decision = record.get("decision")
     if decision == "refused":
         return "refused by the interlocks: " + "; ".join(record.get("violations", []))
@@ -59,6 +61,8 @@ def stop_reason(record: dict[str, Any]) -> str | None:
     if record.get("reached") is False:
         return "readback missed the target"
     outcome = record.get("outcome")
+    if not need_outcome and outcome is None:
+        return None
     if outcome != "ok":
         return f"operator outcome: {outcome}"
     return None
@@ -110,15 +114,18 @@ class CommissioningSession:
 
     async def preflight(self) -> dict[str, Any]:
         """Run the read-only pre-run check; proposals are refused until it passes."""
-        result = evaluate(await self._run(self.io.preflight))
+        result = evaluate(await self._run(self.io.preflight),
+                          self.config.manual_commands)
         self.preflight_result = result
         self.journal.write("preflight", passed=result.passed, blockers=list(result.blockers),
                            warnings=list(result.warnings))
         return result.as_dict()
 
     async def observe(self, label: str = "observe", set_baseline: bool = False,
-                      teach_template: str | None = None) -> dict[str, Any]:
-        """Grab a cam-LL frame and measure; optionally teach a baseline or template."""
+                      teach_template: str | None = None,
+                      teach_rotation_ref: str | None = None) -> dict[str, Any]:
+        """Grab a cam-LL frame and measure; optionally teach a baseline, a hole template
+        or a face's rotation reference."""
         if self.vision is None:
             raise RuntimeError("no camera configured for this session")
         async with self._lock:
@@ -131,6 +138,10 @@ class CommissioningSession:
                 out["template"] = await self._run(self.vision.teach_template,
                                                   teach_template, state)
                 self.journal.write("vision_template", **out["template"])
+            if teach_rotation_ref:
+                out["rotation_ref"] = await self._run(self.vision.teach_rotation_ref,
+                                                      teach_rotation_ref, state)
+                self.journal.write("vision_rotation_ref", **out["rotation_ref"])
             out["observation"] = await self._run(
                 self.vision.observe, state, label, state.flags.get("gripper_open_cmd"))
             return out
@@ -157,20 +168,38 @@ class CommissioningSession:
             return await self._propose(step, action, rationale)
 
     async def propose_sequence(
-        self, items: list[SequenceItem], guard: Guard | None = None
+        self, items: list[SequenceItem], guard: Guard | None = None, batch: bool = False
     ) -> dict[str, Any]:
-        """Run a queue of actions, each through the full single-action flow.
+        """Run a queue of actions.
 
-        Every item is interlock-checked on fresh readings, approved, executed, read back
-        and confirmed by the operator, exactly as :meth:`propose`. The queue stops at
-        the first item that is refused, rejected, times out, fails, misses its target
-        or is marked not as expected, or when ``guard`` (e.g. a camera check) returns a
-        reason. Nothing else can act on the exchanger while the queue runs.
+        Per action (default): every item goes through the full single-action flow of
+        :meth:`propose`: interlocks on fresh readings, approval, execution, readback and
+        the operator's verdict.
+
+        ``batch=True`` (one approval per step): allowed only when every item's step is in
+        ``config.batch_approval_steps`` (steps the operator promoted on the trust ladder).
+        The operator approves the whole queue once and gives one verdict at the end;
+        every item is still interlock-checked on fresh readings right before it runs,
+        read back, observed by the camera and guarded.
+
+        Either way the queue stops at the first item that is refused, rejected, times
+        out, fails, misses its target or is marked not as expected, or when ``guard``
+        (e.g. a camera check) returns a reason. Nothing else can act on the exchanger
+        while the queue runs.
         """
         if not items:
             raise ValueError("empty sequence")
         if len(items) > MAX_SEQUENCE:
             raise ValueError(f"at most {MAX_SEQUENCE} actions per sequence")
+        if batch:
+            allowed = self.config.batch_approval_steps
+            bad = sorted({it.step for it in items} - allowed)
+            if bad:
+                raise ValueError(
+                    f"one approval per queue is only for the promoted steps {sorted(allowed)}; "
+                    f"not for {bad} (use per-action approval)")
+            if any(not isinstance(it.action, AxisMove) for it in items):
+                raise ValueError("one approval per queue is for motor moves only")
         results: list[dict[str, Any]] = []
         reason: str | None = None
         async with self._lock:
@@ -178,19 +207,23 @@ class CommissioningSession:
             if prime is not None:  # a "before" observation, so step 1 is checked too
                 prime(await self._observe_after("sequence_start",
                                                 await self._run(self.io.snapshot)))
-            for i, item in enumerate(items):
-                record = await self._propose(item.step, item.action, item.rationale,
-                                             position=f"{i + 1}/{len(items)}")
-                results.append(record)
-                reason = stop_reason(record)
-                if reason is None and guard is not None:
-                    reason = await guard(record)
+            if batch:
+                reason = await self._run_batch(items, guard, results)
+            else:
+                for i, item in enumerate(items):
+                    record = await self._propose(item.step, item.action, item.rationale,
+                                                 position=f"{i + 1}/{len(items)}")
+                    results.append(record)
+                    reason = stop_reason(record)
+                    if reason is None and guard is not None:
+                        reason = await guard(record)
+                        if reason:
+                            reason = f"guard: {reason}"
                     if reason:
-                        reason = f"guard: {reason}"
-                if reason:
-                    break
+                        break
         summary = {
             "total": len(items),
+            "approval": "per_step" if batch else "per_action",
             "completed": sum(1 for r in results if stop_reason(r) is None),
             "stopped_at": (len(results) if reason else None),
             "stop_reason": reason,
@@ -199,13 +232,115 @@ class CommissioningSession:
                            actions=[{"step": it.step, **_describe(it.action)} for it in items])
         return {**summary, "results": results}
 
-    async def _propose(
-        self, step: str, action: Action, rationale: str, position: str = ""
-    ) -> dict[str, Any]:
-        record: dict[str, Any] = {"step": step, "action": _describe(action), "rationale": rationale}
+    async def _run_batch(self, items: list[SequenceItem], guard: Guard | None,
+                         results: list[dict[str, Any]]) -> str | None:
+        """One approval for the queue, per-item interlocks/readback/camera, one verdict."""
+        n = len(items)
+        for i, item in enumerate(items):  # step-level refusals before asking anyone
+            record = self._new_record(item.step, item.action, item.rationale, f"{i + 1}/{n}")
+            if self._gate(record, item.step, item.action) is None:
+                results.append(record)
+                return stop_reason(record)
+
+        before = await self._run(self.io.snapshot)
+        first = check(items[0].action, before, self.config)
+        if not first.allowed:
+            record = self._new_record(items[0].step, items[0].action, items[0].rationale,
+                                      f"1/{n}")
+            record.update(before=_positions(before), decision="refused",
+                          violations=list(first.violations), approval="batch")
+            self.journal.write("move", **record)
+            results.append(record)
+            return stop_reason(record)
+
+        steps = sorted({it.step for it in items}, key=[it.step for it in items].index)
+        step_info = get_step(self.procedure, steps[0])
+        lines = [f"{i + 1}. {self._short(it.action, before)}: {it.rationale}"
+                 for i, it in enumerate(items)]
+        lines.append("Each move is still checked against the interlocks on fresh readings "
+                     "and watched by the camera; the queue stops at the first refusal, "
+                     "error, missed target or guard trip. One verdict at the end.")
+        answer = await self.approver.ask(
+            ApprovalRequest(
+                kind="move",
+                title=f"Queue of {n} moves (one approval)",
+                step=", ".join(steps),
+                lines=tuple(lines),
+                expect=step_info.expect if step_info else "",
+                warnings=first.warnings,
+            ),
+            self.config.approval_timeout_s,
+        )
+        if not answer.approved:
+            record = self._new_record(items[0].step, items[0].action, items[0].rationale,
+                                      f"1/{n}")
+            record.update(before=_positions(before), decision=answer.decision,
+                          feedback=answer.feedback, approval="batch")
+            self.journal.write("move", **record)
+            results.append(record)
+            return stop_reason(record)
+
+        reason: str | None = None
+        summary_lines: list[str] = []
+        for i, item in enumerate(items):
+            record = self._new_record(item.step, item.action, item.rationale, f"{i + 1}/{n}")
+            record["approval"] = "batch"
+            state = await self._run(self.io.snapshot)
+            verdict = check(item.action, state, self.config)
+            record["before"] = _positions(state)
+            record["warnings"] = list(verdict.warnings)
+            if not verdict.allowed:
+                record["decision"] = "refused"
+                record["violations"] = list(verdict.violations)
+            else:
+                record["decision"] = "approved"
+                if i == 0:
+                    record["feedback"] = answer.feedback
+                lines_i = await self._execute(record, item.step, item.action)
+                if lines_i is not None:
+                    summary_lines.append(f"{i + 1}. " + "; ".join(lines_i))
+            results.append(record)
+            reason = stop_reason(record, need_outcome=False)
+            if reason is None and guard is not None:
+                reason = await guard(record)
+                if reason:
+                    reason = f"guard: {reason}"
+            if reason:
+                break
+
+        executed = [r for r in results if r.get("decision") == "approved" and not r.get("error")]
+        if executed:
+            if reason:
+                summary_lines.append(f"Queue STOPPED: {reason}")
+            verdict_answer = await self.approver.ask(
+                ApprovalRequest(
+                    kind="outcome",
+                    title=f"Did the queue go as expected? ({len(executed)}/{n} moves ran)",
+                    step=", ".join(steps),
+                    lines=tuple(summary_lines),
+                    expect=step_info.expect if step_info else "",
+                ),
+                self.config.approval_timeout_s,
+            )
+            for r in executed:
+                r["outcome"] = verdict_answer.decision
+            executed[-1]["outcome_feedback"] = verdict_answer.feedback
+            if reason is None and verdict_answer.decision != "ok":
+                reason = f"operator outcome: {verdict_answer.decision}"
+        for r in results:
+            self.journal.write("move", **r)
+        return reason
+
+    def _new_record(self, step: str, action: Action, rationale: str,
+                    position: str = "") -> dict[str, Any]:
+        record: dict[str, Any] = {"step": step, "action": _describe(action),
+                                  "rationale": rationale}
         if position:
             record["sequence_position"] = position
-        prefix = f"[{position}] " if position else ""
+        return record
+
+    def _gate(self, record: dict[str, Any], step: str, action: Action) -> Any:
+        """Session/step-level refusals. Returns the step info, or None if refused."""
         if self.preflight_result is None or not self.preflight_result.passed:
             record["decision"] = "refused"
             record["violations"] = [
@@ -213,17 +348,82 @@ class CommissioningSession:
                 + (": " + "; ".join(self.preflight_result.blockers)
                    if self.preflight_result else "")
             ]
-            return record  # not journaled: it says nothing about the step itself
+            return None  # not journaled: it says nothing about the step itself
+        if isinstance(action, CommandAction) and action.command in self.config.manual_commands:
+            record["decision"] = "refused"
+            record["violations"] = [
+                f"{action.command} is done by hand this session (manual command): ask the "
+                "operator to run it and confirm, then record it with exchange_remark"
+            ]
+            self.journal.write("move", **record)
+            return None
         step_info = get_step(self.procedure, step)
         if step_info is None:
             record["decision"] = "refused"
             record["violations"] = [f"unknown step {step!r} in {self.procedure}"]
             self.journal.write("move", **record)
-            return record
+            return None
         if not step_info.enabled:
             record["decision"] = "refused"
             record["violations"] = [f"step {step!r} is not enabled yet"]
             self.journal.write("move", **record)
+            return None
+        return step_info
+
+    async def _execute(self, record: dict[str, Any], step: str,
+                       action: Action) -> list[str] | None:
+        """Run an approved action, read back, observe. Fills ``record``; returns the
+        lines for the outcome dialog, or None after a hardware error (record["error"])."""
+        try:
+            if isinstance(action, AxisMove):
+                record["readback"] = await self._run(
+                    self.io.move, action.axis, action.target, self.config.move_timeout_s
+                )
+            else:
+                await self._run(self.io.command, action.command)
+        except Exception as exc:  # noqa: BLE001 - report every hardware failure
+            parked_state = None
+            if isinstance(action, AxisMove) and action.axis == "grabber_z":
+                parked_state = await self._run(self.io.snapshot)
+                if not _on_park_stop(action, parked_state, self.config):
+                    parked_state = None
+            if parked_state is None:
+                record["error"] = str(exc)
+                return None
+            # Ended on the grabber's lower stop with the parked switch ON: the motor
+            # reports failure there by design (Ron, 2026-12-17), so this is a park.
+            record["park_stop"] = True
+            record["motor_status"] = str(exc)
+            record["readback"] = parked_state.positions.get("grabber_z")
+
+        after = await self._run(self.io.snapshot)
+        record["after"] = _positions(after)
+        lines = [f"Readback: {_fmt_after(action, after, self.config)}"]
+        vision = await self._observe_after(f"{step}_{_label(action)}", after)
+        if vision is not None:
+            record["vision"] = vision
+            lines.append(summary_line(vision))
+        if isinstance(action, AxisMove):
+            axis = self.config.axes[action.axis]
+            final = after.positions.get(action.axis)
+            reached = final is not None and abs(final - action.target) <= axis.tolerance
+            if not reached and _on_park_stop(action, after, self.config):
+                reached = True
+                record["park_stop"] = True
+            record["reached"] = reached
+            if record.get("park_stop"):
+                lines.append("Stopped on the grabber's lower stop with the parked switch ON")
+            if not reached:
+                lines.append(f"Did NOT land within {axis.tolerance} {axis.units} of the target")
+        return lines
+
+    async def _propose(
+        self, step: str, action: Action, rationale: str, position: str = ""
+    ) -> dict[str, Any]:
+        record = self._new_record(step, action, rationale, position)
+        prefix = f"[{position}] " if position else ""
+        step_info = self._gate(record, step, action)
+        if step_info is None:
             return record
 
         before = await self._run(self.io.snapshot)
@@ -262,48 +462,10 @@ class CommissioningSession:
             self.journal.write("move", **record)
             return record
 
-        try:
-            if isinstance(action, AxisMove):
-                record["readback"] = await self._run(
-                    self.io.move, action.axis, action.target, self.config.move_timeout_s
-                )
-            else:
-                await self._run(self.io.command, action.command)
-        except Exception as exc:  # noqa: BLE001 - report every hardware failure
-            parked_state = None
-            if isinstance(action, AxisMove) and action.axis == "grabber_z":
-                parked_state = await self._run(self.io.snapshot)
-                if not _on_park_stop(action, parked_state, self.config):
-                    parked_state = None
-            if parked_state is None:
-                record["error"] = str(exc)
-                self.journal.write("move", **record)
-                return record
-            # Ended on the grabber's lower stop with the parked switch ON: the motor
-            # reports failure there by design (Ron, 2026-12-17), so this is a park.
-            record["park_stop"] = True
-            record["motor_status"] = str(exc)
-            record["readback"] = parked_state.positions.get("grabber_z")
-
-        after = await self._run(self.io.snapshot)
-        record["after"] = _positions(after)
-        lines = [f"Readback: {_fmt_after(action, after, self.config)}"]
-        vision = await self._observe_after(f"{step}_{_label(action)}", after)
-        if vision is not None:
-            record["vision"] = vision
-            lines.append(summary_line(vision))
-        if isinstance(action, AxisMove):
-            axis = self.config.axes[action.axis]
-            final = after.positions.get(action.axis)
-            reached = final is not None and abs(final - action.target) <= axis.tolerance
-            if not reached and _on_park_stop(action, after, self.config):
-                reached = True
-                record["park_stop"] = True
-            record["reached"] = reached
-            if record.get("park_stop"):
-                lines.append("Stopped on the grabber's lower stop with the parked switch ON")
-            if not reached:
-                lines.append(f"Did NOT land within {axis.tolerance} {axis.units} of the target")
+        lines = await self._execute(record, step, action)
+        if lines is None:
+            self.journal.write("move", **record)
+            return record
 
         verdict_answer = await self.approver.ask(
             ApprovalRequest(
@@ -346,6 +508,12 @@ class CommissioningSession:
     def _title(self, action: Action) -> str:
         if isinstance(action, AxisMove):
             return f"Move {self.config.axes[action.axis].label}"
+        return self.config.commands[action.command].label
+
+    def _short(self, action: Action, state: MachineState) -> str:
+        if isinstance(action, AxisMove):
+            axis = self.config.axes[action.axis]
+            return f"{axis.label} → {action.target:.3f} {axis.units}"
         return self.config.commands[action.command].label
 
     def _lines(self, action: Action, state: MachineState) -> tuple[str, ...]:

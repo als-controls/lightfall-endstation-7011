@@ -58,6 +58,13 @@ class CatalogIO:
         self._read_timeout = read_timeout
         self._motors: dict[str, Any] = {}
         self._signals: dict[str, Any] = {}
+        # Flag PVs that failed to connect. Every snapshot reads every flag, and an
+        # unreachable PV costs the full connection timeout (1-2 s each, ~5 s per snapshot
+        # and 3 snapshots per action on 2026-12-17, when Lightfall had been started without
+        # the cagw-bldmz gateway). Once a PV has failed, later reads return "unknown" at
+        # once while its channel is still unconnected; the channel keeps connecting in the
+        # background and is used as soon as it comes up. preflight() retries them all.
+        self._dead: set[str] = set()
 
     # --- resolution -------------------------------------------------------------------
 
@@ -113,14 +120,25 @@ class CatalogIO:
 
     def _read_flag(self, pv: str) -> bool | None:
         try:
-            return _flag(self.signal(pv).get(timeout=self._read_timeout))
+            sig = self.signal(pv)
+        except Exception:  # noqa: BLE001 - unreadable flag is reported as unknown
+            self._dead.add(pv)
+            return None
+        if pv in self._dead and getattr(sig, "connected", None) is False:
+            return None
+        try:
+            value = _flag(sig.get(timeout=self._read_timeout))
         except TypeError:
             try:
-                return _flag(self.signal(pv).get())
-            except Exception:  # noqa: BLE001 - unreadable flag is reported as unknown
+                value = _flag(sig.get())
+            except Exception:  # noqa: BLE001
+                self._dead.add(pv)
                 return None
         except Exception:  # noqa: BLE001
+            self._dead.add(pv)
             return None
+        self._dead.discard(pv)
+        return value
 
     def preflight(self) -> dict[str, Any]:
         """Check, without writing anything, that the exchanger is reachable.
@@ -130,6 +148,7 @@ class CatalogIO:
         command: request PV write access. ``write_access`` None means "not reported";
         the first approved action is then the real test.
         """
+        self._dead.clear()  # retry every flag with the full timeout
         axes: dict[str, dict[str, Any]] = {}
         for key, spec in self.config.axes.items():
             row: dict[str, Any] = {"record": spec.record, "bcs": spec.bcs}
@@ -159,7 +178,9 @@ class CatalogIO:
                 access = None
             commands[key] = {"pv": cmd.pv, "write_access": access}
         catalog = self._call_main(self._catalog_getter)
+        import os  # noqa: PLC0415
         return {
+            "ca_addr_list": os.environ.get("EPICS_CA_ADDR_LIST"),
             "catalog_connected": bool(getattr(catalog, "is_connected", False)),
             "axes": axes,
             "flags": flags,

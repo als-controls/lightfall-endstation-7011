@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from typing import Any
 
 
+EPS_GATEWAY = "cagw-bldmz"
+
+
 @dataclass(frozen=True)
 class PreflightResult:
     passed: bool
@@ -22,7 +25,11 @@ class PreflightResult:
                 "warnings": list(self.warnings), "report": self.report}
 
 
-def evaluate(report: dict[str, Any]) -> PreflightResult:
+def evaluate(report: dict[str, Any],
+             manual_commands: frozenset[str] = frozenset()) -> PreflightResult:
+    """``manual_commands``: EPS commands the operator runs by hand this session (e.g. from
+    bl701scatter while tsuru has no write access); missing write access to them is a
+    warning, not a blocker. Motor axes are never exempt."""
     blockers: list[str] = []
     warnings: list[str] = []
 
@@ -44,6 +51,11 @@ def evaluate(report: dict[str, Any]) -> PreflightResult:
             warnings.append(f"{name}: soft limits unreadable; limit checks are off for it")
 
     for key, row in report.get("commands", {}).items():
+        if key in manual_commands:
+            if row.get("write_access") is not True:
+                warnings.append(f"{key} ({row.get('pv')}): no write access; done by hand "
+                                "this session (manual command), proposals for it are refused")
+            continue
         if row.get("write_access") is False:
             blockers.append(f"{key} ({row.get('pv')}): no write access")
         elif row.get("write_access") is None:
@@ -59,5 +71,15 @@ def evaluate(report: dict[str, Any]) -> PreflightResult:
         unreadable = [k for k in unreadable if k not in ("gate_open", "gate_closed")]
     for key in unreadable:
         warnings.append(f"EPS flag {key} ({flags[key].get('pv')}) unreadable")
+
+    # 2026-12-17: the BL0701 EPS PVs only answer through the cagw-bldmz gateway, and a
+    # Lightfall started from a terminal opened before ~/.bashrc gained it had none.
+    addr = report.get("ca_addr_list")
+    any_flag_unreadable = any(row.get("value") is None for row in flags.values())
+    if any_flag_unreadable and addr is not None and EPS_GATEWAY not in addr:
+        warnings.append(
+            f"this Lightfall process has EPICS_CA_ADDR_LIST={addr!r}, without {EPS_GATEWAY}: "
+            "the EPS flags answer only through that gateway. Restart Lightfall from the "
+            "desktop launcher or a NEW terminal (~/.bashrc sets it).")
 
     return PreflightResult(not blockers, tuple(blockers), tuple(warnings), report)

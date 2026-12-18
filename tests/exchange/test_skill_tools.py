@@ -23,8 +23,9 @@ class _Session:
         self.calls.append((step, action, rationale))
         return {"decision": "approved"}
 
-    async def propose_sequence(self, items, guard=None):
+    async def propose_sequence(self, items, guard=None, batch=False):
         self.calls.append(("sequence", items))
+        self.batch = batch
         return {"total": len(items), "completed": len(items), "results": []}
 
     async def teach(self, step, key, value, note):
@@ -141,3 +142,20 @@ def test_step_ids_resolve_across_procedures_and_are_unique():
     assert len(ids) == len(set(ids))
     assert get_step("load_from_ll", "ret_insert").title == "Push the pin into the hole"
     assert get_step("load_from_ll", "nope") is None
+
+
+def test_sequence_approval_per_step_is_passed_through():
+    s = _Session()
+    out = asyncio.run(_tools(s)["exchange_propose_sequence"].handler({
+        "step": "clear_dock", "approval": "per_step",
+        "actions": [{"axis": "ll_z", "target": 100.0, "rationale": "out"}],
+    }))
+    assert not out["is_error"] and s.batch is True
+
+
+def test_sequence_unknown_approval_is_an_error():
+    out = asyncio.run(_tools(_Session())["exchange_propose_sequence"].handler({
+        "step": "clear_dock", "approval": "none",
+        "actions": [{"axis": "ll_z", "target": 100.0, "rationale": "out"}],
+    }))
+    assert out["is_error"]

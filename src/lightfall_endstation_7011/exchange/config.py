@@ -156,6 +156,17 @@ class Limits:
     exchange_angle_tol_deg: float = 2.5
 
 
+# Steps promoted to "one approval per step" on the trust ladder: exchange_propose_sequence
+# with approval="per_step" asks once for the whole queue and once for the verdict; each
+# move is still interlock-checked on fresh readings, read back and camera-guarded.
+# Ron, 2026-12-17, after the hole 1 return: "The long moves that are mostly clear should
+# become single approval." (ret_dock_to_hole 8/8 clean, clear_dock 9/9 clean, and he asked
+# for ret_retract to go in one go.) dock_to_hole is the load_from_ll twin of
+# ret_dock_to_hole. Insertion, approach, extraction and every EPS command stay per action.
+BATCH_APPROVAL_STEPS: frozenset[str] = frozenset(
+    {"dock_to_hole", "clear_dock", "ret_dock_to_hole", "ret_retract"})
+
+
 @dataclass(frozen=True)
 class ExchangeConfig:
     axes: dict[str, Axis] = field(default_factory=lambda: dict(AXES))
@@ -164,3 +175,22 @@ class ExchangeConfig:
     limits: Limits = field(default_factory=Limits)
     move_timeout_s: float = 120.0
     approval_timeout_s: float = 600.0
+    # EPS commands run by hand this session (no write access from tsuru yet): the
+    # preflight only warns about them and proposals for them are refused. Opt-in per
+    # Lightfall launch via MANUAL_COMMANDS_ENV; empty by default. Added 2026-12-17 (Ron).
+    manual_commands: frozenset[str] = frozenset()
+    batch_approval_steps: frozenset[str] = BATCH_APPROVAL_STEPS
+
+
+MANUAL_COMMANDS_ENV = "LIGHTFALL_EXCHANGE_MANUAL_COMMANDS"
+
+
+def manual_commands_from_env(environ=None) -> frozenset[str]:
+    """Parse the comma-separated MANUAL_COMMANDS_ENV; unknown names raise."""
+    import os
+    raw = (os.environ if environ is None else environ).get(MANUAL_COMMANDS_ENV, "")
+    names = frozenset(n.strip() for n in raw.split(",") if n.strip())
+    unknown = names - set(COMMANDS)
+    if unknown:
+        raise ValueError(f"{MANUAL_COMMANDS_ENV}: unknown command(s) {sorted(unknown)}")
+    return names

@@ -42,3 +42,45 @@ def test_unreadable_soft_limits_warn():
     report["axes"]["ll_rot"]["soft_limits"] = None
     result = evaluate(report)
     assert result.passed and any("soft limits" in w for w in result.warnings)
+
+
+def test_manual_commands_warn_instead_of_block():
+    report = healthy_preflight()
+    for key in report["commands"]:
+        report["commands"][key]["write_access"] = False
+    report["axes"]["ll_z"]["write_access"] = False
+    manual = frozenset(report["commands"])
+    result = evaluate(report, manual)
+    # only the axis blocks; motors are never exempt
+    assert [b for b in result.blockers] and all("ll_z" in b for b in result.blockers)
+    assert all(any(k in w and "by hand" in w for w in result.warnings) for k in manual)
+    report["axes"]["ll_z"]["write_access"] = True
+    assert evaluate(report, manual).passed
+    assert not evaluate(report).passed
+
+
+def test_manual_commands_from_env():
+    import pytest
+    from lightfall_endstation_7011.exchange.config import (
+        MANUAL_COMMANDS_ENV, manual_commands_from_env)
+    assert manual_commands_from_env({}) == frozenset()
+    env = {MANUAL_COMMANDS_ENV: "gripper_open, gripper_close,gate_open,gate_close"}
+    assert manual_commands_from_env(env) == {"gripper_open", "gripper_close",
+                                             "gate_open", "gate_close"}
+    with pytest.raises(ValueError):
+        manual_commands_from_env({MANUAL_COMMANDS_ENV: "gripper_opn"})
+
+
+def test_missing_eps_gateway_is_named_when_flags_are_unreadable():
+    from lightfall_endstation_7011.exchange.preflight import evaluate
+
+    from .fakes import healthy_preflight
+
+    report = healthy_preflight()
+    report["ca_addr_list"] = "192.168.10.255 131.243.73.255"
+    for row in report["flags"].values():
+        row["value"] = None
+    out = evaluate(report)
+    assert any("cagw-bldmz" in w and "NEW terminal" in w for w in out.warnings)
+    report["ca_addr_list"] += " cagw-bldmz.als.lbl.gov"
+    assert not any("NEW terminal" in w for w in evaluate(report).warnings)
