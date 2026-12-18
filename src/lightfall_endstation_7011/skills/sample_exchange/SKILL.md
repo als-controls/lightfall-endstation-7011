@@ -341,6 +341,19 @@ it was calibrated on. Trust them in that order, and say which one a decision res
   higher up (use the taught `ll_z.clear`).
 - **Camera check**: every observation compares a fixed chamber region with the baseline;
   `camera_ok: false` means the camera or exposure changed and the numbers are void.
+- **Camera pose** (`camera`, 2026-12-18): every window above assumes the camera's
+  2026-12-17 roll and zoom. `zoom` is the period of the dock's lower-face notches (one
+  per 12.60 mm hole pitch; 250.5 px, ±0.1 % over two days, independent of LL Z) against
+  that calibration; `roll_change_deg` is the slope of the dock underside line against
+  the slope stored with the baseline of this pose, grabber parked only (±0.015°).
+  Beyond ±0.3 % zoom or ±0.05° roll, `camera.ok` is false, `camera_ok` is false and
+  queue guards stop: tell the operator the camera was moved and that the windows,
+  baselines, templates and references need re-checking before any camera reading is
+  trusted. Baselines and references taught before 2026-12-18 carry no slope, so the
+  roll check starts once they are re-taught. Horizontal camera shift is not measured
+  (no fixed feature yet). The Sample Transfer panel can draw all windows and readings
+  over the live Load Lock Cam ("Overlay" checkbox, panel action
+  `set_loadlock_overlay`).
 
 Shadow mode: report the camera's reading next to every outcome. When it disagrees with
 the operator, record both with `exchange_remark`; those disagreements are what the

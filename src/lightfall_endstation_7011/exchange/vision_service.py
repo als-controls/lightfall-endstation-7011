@@ -78,6 +78,9 @@ class Baseline:
     ll_rot: float
     t: float
     frame: str = ""
+    # camera pose when taught (None for baselines taught before 2026-12-18)
+    edge_slope_deg: float | None = None
+    notch_period_px: float | None = None
 
     def matches(self, positions: dict[str, Any]) -> bool:
         return all(
@@ -94,6 +97,8 @@ class Template:
     ll_rot: float
     t: float
     frame: str = ""
+    edge_slope_deg: float | None = None
+    notch_period_px: float | None = None
 
 
 @dataclass
@@ -105,6 +110,8 @@ class RotationRef:
     t: float
     frame: str = ""
     note: str = ""
+    edge_slope_deg: float | None = None
+    notch_period_px: float | None = None
 
 
 @dataclass
@@ -188,17 +195,22 @@ class VisionService:
         if edge.y is None:
             raise ValueError("no dock underside in view; move the dock over the grabber first")
         pos = state.positions
+        cam = llcam.camera_pose(img, self.geometry)
         b = Baseline(edge.y, llcam.static_profile(img, self.geometry).tolist(),
-                     float(pos["ll_z"]), float(pos["ll_rot"]), time.time(), path)
+                     float(pos["ll_z"]), float(pos["ll_rot"]), time.time(), path,
+                     cam.edge.slope_deg, cam.notch.period_px)
         self.store.baselines = [x for x in self.store.baselines if not x.matches(pos)] + [b]
         self.store.save()
-        return {"dock_y": b.dock_y, "ll_z": b.ll_z, "ll_rot": b.ll_rot, "frame": path}
+        return {"dock_y": b.dock_y, "ll_z": b.ll_z, "ll_rot": b.ll_rot, "frame": path,
+                "edge_slope_deg": b.edge_slope_deg, "notch_period_px": b.notch_period_px}
 
     def teach_template(self, key: str, state: MachineState) -> dict[str, Any]:
         img, path = self._capture(f"template_{key}")
         pos = state.positions
+        cam = llcam.camera_pose(img, self.geometry)
         t = Template(key, llcam.align_profile(img, self.geometry).tolist(),
-                     float(pos["ll_z"]), float(pos["ll_rot"]), time.time(), path)
+                     float(pos["ll_z"]), float(pos["ll_rot"]), time.time(), path,
+                     cam.edge.slope_deg, cam.notch.period_px)
         self.store.templates[key] = t
         self.store.save()
         return {"key": key, "ll_z": t.ll_z, "ll_rot": t.ll_rot, "frame": path}
@@ -220,8 +232,9 @@ class VisionService:
         if edge.y is None or not edge.over_axis:
             raise ValueError("the dock must be over the grabber axis, with its underside in view")
         pos = state.positions
+        cam = llcam.camera_pose(img, self.geometry)
         r = RotationRef(face, edge.y, float(pos["ll_rot"]), float(pos["ll_z"]), time.time(),
-                        path, note)
+                        path, note, cam.edge.slope_deg, cam.notch.period_px)
         self.store.rotation_refs[face] = r
         self.store.save()
         return asdict(r)
@@ -379,12 +392,19 @@ def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
     edge = llcam.dock_edge(img, g)
     dock: dict[str, Any] = {"edge_y": edge.y, "over_axis": edge.over_axis}
     base = store.baseline_for(pos)
+    parked = z is not None and z <= parked_mm
+    camera = camera_reading(llcam.camera_pose(img, g), g, base if parked else None)
+    obs["camera"] = camera
+    if camera.get("ok") is False:
+        warnings.append("camera pose changed (" + "; ".join(camera["problems"]) + "): the "
+                        "calibrated windows may no longer fit; numbers not trustworthy")
     if base is None:
         warnings.append("no dock baseline for this LL Z / LL rot: deflection not measured "
                         "(exchange_observe with set_baseline while parked)")
     else:
         d = llcam.deflection(base.dock_y, np.asarray(base.static), img, g)
-        dock.update(deflection_mm=round(d.up_mm, 4), camera_ok=d.valid,
+        dock.update(deflection_mm=round(d.up_mm, 4),
+                    camera_ok=bool(d.valid and camera.get("ok") is not False),
                     camera_shift_px=round(d.camera_shift_px, 2))
         if not d.valid:
             warnings.append("camera moved or exposure changed since the baseline: "
@@ -433,6 +453,47 @@ def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
     if rot is not None:
         obs["rotation"] = rot
     return obs
+    angles = FACE_EXCHANGE_ANGLES if angles is None else angles
+    for k, a in angles.items():
+        d = _angle_diff(ll_rot, a)
+        if d is not None and abs(d) <= FACE_LABEL_TOL_DEG:
+            return k
+    return None
+
+
+def camera_reading(pose: llcam.CameraPose, g: llcam.LLCamGeometry = llcam.GEOMETRY,
+                   base: Baseline | None = None) -> dict[str, Any]:
+    """Roll and zoom of this frame, and whether they still match the calibration.
+
+    ``zoom`` is against the 2026-12-17 calibration (any pose with the dock's lower face
+    in view). ``roll_change_deg`` is the dock-underside slope against the one stored
+    with the baseline of this pose, only with the grabber parked (``base`` given): the
+    slope also depends on the dock pose and load. ``ok`` is False when either is out of
+    tolerance, None when neither could be measured."""
+    out: dict[str, Any] = {}
+    problems: list[str] = []
+    checked = False
+    if pose.zoom is not None:
+        checked = True
+        out.update(zoom=round(pose.zoom, 5), notch_period_px=round(pose.notch.period_px, 2),
+                   px_per_mm_dock=round(pose.px_per_mm_dock, 3))
+        if abs(pose.zoom - 1.0) > g.max_zoom_change:
+            problems.append(f"zoom {100 * (pose.zoom - 1):+.2f} % vs calibration "
+                            f"(limit ±{100 * g.max_zoom_change:g} %)")
+    if pose.edge.valid:
+        out.update(edge_slope_deg=round(pose.edge.slope_deg, 4),
+                   edge_rms_px=round(pose.edge.rms_px, 3))
+        if base is not None and base.edge_slope_deg is not None:
+            checked = True
+            change = pose.edge.slope_deg - base.edge_slope_deg
+            out["roll_change_deg"] = round(change, 4)
+            if abs(change) > g.max_roll_change_deg:
+                problems.append(f"roll {change:+.3f}° vs the baseline of this pose "
+                                f"(limit ±{g.max_roll_change_deg:g}°)")
+    out["ok"] = (not problems) if checked else None
+    if problems:
+        out["problems"] = problems
+    return out
 
 
 def _angle_diff(a: float | None, b: float) -> float | None:
@@ -537,6 +598,9 @@ def summary_line(obs: dict[str, Any]) -> str:
     gr = obs.get("grabber")
     if gr:
         parts.append(f"grabber {gr['z_image']:.2f} mm by image")
+    cam = obs.get("camera") or {}
+    if cam.get("ok") is False:
+        parts.append("CAMERA POSE CHANGED: " + "; ".join(cam.get("problems", [])))
     rot = obs.get("rotation")
     if rot:
         est = rot.get("est_offset_deg")
@@ -625,6 +689,9 @@ def check_guard(obs: dict[str, Any] | None, spec: GuardSpec,
         return f"camera unavailable: {why}" if spec.require_camera else None
     dock = obs.get("dock", {})
     d = dock.get("deflection_mm")
+    cam = obs.get("camera") or {}
+    if cam.get("ok") is False and spec.require_camera:
+        return "camera pose changed: " + "; ".join(cam.get("problems", []))
     if d is not None and dock.get("camera_ok") is False and spec.require_camera:
         return "camera check failed (moved or exposure changed); deflection not trustworthy"
     if d is not None and spec.max_deflection_mm is not None and abs(d) > spec.max_deflection_mm:

@@ -305,3 +305,52 @@ def test_summary_line_shows_rotation():
     line = summary_line({"dock": {"edge_y": 845.0},
                          "rotation": {"face": "face_a", "dy_px": 2.0, "est_offset_deg": -0.5}})
     assert "rotation edge +2.0 px vs face_a ref (≈-0.50°)" in line
+
+
+# --- camera pose ----------------------------------------------------------------------
+
+
+class ArrayCamera:
+    """Serves prepared (deskewed) arrays directly."""
+
+    def __init__(self, *frames):
+        self.queue = list(frames)
+
+    def grab_jpeg(self):
+        return self.queue.pop(0)
+
+
+def test_baselines_store_the_camera_pose_and_a_rolled_camera_fails_the_check(tmp_path):
+    from .test_llcam import _warp, frame
+
+    good = frame("c_park")
+    svc = VisionService(ArrayCamera(good, good, _warp(good, angle_deg=0.1),
+                                    _warp(good, scale=1.01)), tmp_path,
+                        preparer=lambda a: a)
+    b = svc.set_baseline(_state("c_park"))
+    assert b["edge_slope_deg"] is not None and b["notch_period_px"] is not None
+    ok = svc.observe(_state("c_park"))
+    assert ok["camera"]["ok"] is True and ok["dock"]["camera_ok"] is True
+    assert ok["camera"]["roll_change_deg"] == pytest.approx(0.0, abs=1e-6)
+    rolled = svc.observe(_state("c_park"))
+    assert rolled["camera"]["ok"] is False and "roll" in rolled["camera"]["problems"][0]
+    assert rolled["dock"]["camera_ok"] is False
+    assert "camera pose changed" in check_guard(rolled, GuardSpec())
+    assert "CAMERA POSE CHANGED" in summary_line(rolled)
+    zoomed = svc.observe(_state("c_park"))
+    assert zoomed["camera"]["ok"] is False and any("zoom" in p for p in
+                                                   zoomed["camera"]["problems"])
+
+
+def test_roll_is_only_compared_with_the_grabber_parked(tmp_path):
+    from .test_llcam import _warp, frame
+
+    good = frame("c_park")
+    svc = VisionService(ArrayCamera(good, _warp(good, angle_deg=0.1)), tmp_path,
+                        preparer=lambda a: a)
+    svc.set_baseline(_state("c_park"))
+    up = replace(_state("c_park"), positions={**_state("c_park").positions, "grabber_z": 20.0})
+    obs = svc.observe(up)
+    assert "roll_change_deg" not in obs["camera"]  # the dock may be loaded: no roll check
+    assert obs["camera"]["ok"] is True  # zoom still checked
+

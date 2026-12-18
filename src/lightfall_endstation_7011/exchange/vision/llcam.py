@@ -16,9 +16,26 @@ What the camera sees, side-on, with the dock at a face exchange angle:
 - the grabber below: a dark centre post and two thin **prongs**. Closing the gripper
   pulls the left prong ~8 px inward and raises a dark collar.
 
-Coordinates are full-frame pixels after deskewing (rotate 4.25° about (1150, 900)).
-Vertical scale 14.5 px/mm (prong top vs grabber readback, 0.09 mm rms); horizontal
--19.96 px/mm for LL Z (dock moves to +x when LL Z decreases).
+Coordinates are full-frame pixels after deskewing (rotate 4.25° about (1150, 900);
+:func:`to_raw` maps them back onto the camera image). Vertical scale 14.5 px/mm (prong
+top vs grabber readback, 0.09 mm rms); horizontal -19.96 px/mm for LL Z (dock moves to
++x when LL Z decreases).
+
+Camera pose (2026-12-18). Every window above assumes the camera's roll, zoom and
+position of 2026-12-17; :func:`camera_pose` measures the two that a bumped or re-aimed
+camera changes most and that the fixed windows cannot absorb:
+
+- **zoom**: the period of the three notches in the dock's lower face, which sit at the
+  hole pitch (12.60 mm). 250.1-250.6 px on every frame of 2026-12-17/18 (±0.1 %); it
+  does not change as the dock slides along LL Z, so it is a scale at the dock plane.
+- **roll**: the slope of the dock's long underside line (≈450 px, 0.15-0.35 px rms).
+  It also depends on the dock pose (≈0.1° over 3° of ll_rot, more under load), so it
+  is compared with the slope stored at the same pose (baseline, reference) with the
+  grabber parked: the same pose repeated to 0.0004°; a synthetic roll of ±0.05-0.2° is
+  read back to ±0.015°.
+
+Horizontal camera shift has no fixed feature yet (the bore rim is too faint); it shows
+only indirectly, e.g. as an open prong outside its usual x.
 """
 from __future__ import annotations
 
@@ -91,6 +108,24 @@ class LLCamGeometry:
     align_max_lag: int = 200
     align_min_score: float = 0.9
 
+    # Camera pose (2026-12-18). Dock underside line for roll: dark dock above, lit
+    # background below; columns clear of the end tabs and the right-hand wedge.
+    edge_line_x: tuple[int, int] = (880, 1460)
+    edge_line_y: tuple[int, int] = (815, 875)
+    edge_line_step: int = 4
+    edge_line_min_strength: float = 6.0
+    edge_line_min_points: int = 30
+    edge_line_max_rms_px: float = 0.6
+    # Notches in the dock's lower face, one per hole pitch, for zoom.
+    notch_y: tuple[int, int] = (788, 812)
+    notch_x: tuple[int, int] = (820, 1520)
+    notch_lag: tuple[int, int] = (200, 300)
+    notch_min_score: float = 0.45
+    notch_period_ref_px: float = 250.5   # mean of 2026-12-17/18 frames (250.1-250.6)
+    hole_pitch_mm: float = 12.60
+    max_zoom_change: float = 0.003       # 0.3 % (0.75 px of the notch period)
+    max_roll_change_deg: float = 0.05    # ≈0.4 px across the dock band
+
 
 GEOMETRY = LLCamGeometry()
 
@@ -145,6 +180,27 @@ def _runs(mask: np.ndarray, start: int, min_len: int) -> list[tuple[int, int]]:
         else:
             i += 1
     return out
+
+
+def to_raw(x: float, y: float, g: LLCamGeometry | None = None) -> tuple[float, float]:
+    """Deskewed frame coordinates -> raw camera image coordinates (the inverse of
+    :func:`prepare`'s rotation; checked to 0.05 px on synthetic dots)."""
+    g = g or GEOMETRY
+    th = np.radians(g.deskew_deg)
+    cx, cy = g.deskew_center
+    dx, dy = x - cx, y - cy
+    return (cx + np.cos(th) * dx - np.sin(th) * dy,
+            cy + np.sin(th) * dx + np.cos(th) * dy)
+
+
+def to_deskewed(x: float, y: float, g: LLCamGeometry | None = None) -> tuple[float, float]:
+    """Raw camera image coordinates -> deskewed frame coordinates."""
+    g = g or GEOMETRY
+    th = np.radians(g.deskew_deg)
+    cx, cy = g.deskew_center
+    dx, dy = x - cx, y - cy
+    return (cx + np.cos(th) * dx + np.sin(th) * dy,
+            cy - np.sin(th) * dx + np.cos(th) * dy)
 
 
 # --- dock -----------------------------------------------------------------------------
@@ -219,6 +275,112 @@ def deflection(baseline_y: float, baseline_static: np.ndarray, img: np.ndarray,
     # the check only flags a moved camera or changed exposure.
     up_px = baseline_y - edge.y  # image y grows down
     return Deflection(up_px, up_px / g.v_px_per_mm, cam.shift_px, cam.ok)
+
+
+# --- camera pose ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EdgeLine:
+    """Straight-line fit to the dock underside: y = y_at(x) in the deskewed frame."""
+
+    slope_deg: float | None
+    y_axis: float | None      # line height at the grabber axis (x = deskew centre)
+    rms_px: float | None
+    n: int
+    x_span: tuple[float, float] | None
+    points: tuple[tuple[float, float], ...] = ()  # kept points, for overlays
+
+    @property
+    def valid(self) -> bool:
+        return self.slope_deg is not None
+
+
+def dock_edge_line(img: np.ndarray, g: LLCamGeometry = GEOMETRY) -> EdgeLine:
+    xs: list[float] = []
+    ys: list[float] = []
+    y0, y1 = g.edge_line_y
+    for x in range(g.edge_line_x[0], g.edge_line_x[1], g.edge_line_step):
+        prof = img[y0:y1, x:x + g.edge_line_step].astype(np.float64).mean(axis=1)
+        grad = np.gradient(prof)
+        i = int(np.argmax(grad))
+        if grad[i] >= g.edge_line_min_strength and 0 < i < len(grad) - 1:
+            xs.append(x + g.edge_line_step / 2)
+            ys.append(y0 + _subpixel_peak(grad, i))
+    if len(xs) < g.edge_line_min_points:
+        return EdgeLine(None, None, None, len(xs), None)
+    X, Y = np.asarray(xs), np.asarray(ys)
+    keep = np.abs(Y - np.median(Y)) < 3.0  # the underside, not the tabs above it
+    p = np.zeros(2)
+    for _ in range(6):
+        if keep.sum() < g.edge_line_min_points:
+            return EdgeLine(None, None, None, int(keep.sum()), None)
+        p = np.polyfit(X[keep], Y[keep], 1)
+        r = Y - np.polyval(p, X)
+        mad = 1.4826 * float(np.median(np.abs(r[keep])))
+        keep = np.abs(r) < max(3 * mad, 0.4)
+    r = Y - np.polyval(p, X)
+    rms = float(np.std(r[keep]))
+    n = int(keep.sum())
+    if n < g.edge_line_min_points or rms > g.edge_line_max_rms_px:
+        return EdgeLine(None, None, rms, n, None)
+    return EdgeLine(float(np.degrees(np.arctan(p[0]))),
+                    float(np.polyval(p, g.deskew_center[0])), rms, n,
+                    (float(X[keep].min()), float(X[keep].max())),
+                    tuple(zip(X[keep].tolist(), Y[keep].tolist())))
+
+
+@dataclass(frozen=True)
+class NotchPeriod:
+    period_px: float | None
+    score: float
+
+    @property
+    def valid(self) -> bool:
+        return self.period_px is not None
+
+
+def notch_period(img: np.ndarray, g: LLCamGeometry = GEOMETRY) -> NotchPeriod:
+    """Spacing of the dock's lower-face notches (one per hole pitch), by
+    autocorrelation of the horizontal gradient profile."""
+    prof = _band(img, g.notch_x, g.notch_y, axis=0)
+    grad = np.gradient(prof)
+    grad = grad - grad.mean()
+    lags = np.arange(g.notch_lag[0], g.notch_lag[1])
+    corr = np.empty(len(lags))
+    for k, lag in enumerate(lags):
+        a, b = grad[:-lag], grad[lag:]
+        den = np.sqrt(np.dot(a, a) * np.dot(b, b))
+        corr[k] = np.dot(a, b) / den if den > 0 else 0.0
+    i = int(np.argmax(corr))
+    score = float(corr[i])
+    if score < g.notch_min_score or i in (0, len(corr) - 1):
+        return NotchPeriod(None, score)
+    return NotchPeriod(float(lags[0] + _subpixel_peak(corr, i)), score)
+
+
+@dataclass(frozen=True)
+class CameraPose:
+    """What the frame says about the camera's roll and zoom (see the module notes)."""
+
+    edge: EdgeLine
+    notch: NotchPeriod
+    zoom: float | None          # notch period / reference (1.0 = 2026-12-17 calibration)
+    px_per_mm_dock: float | None
+
+    @property
+    def zoom_ok(self) -> bool | None:
+        if self.zoom is None:
+            return None
+        return abs(self.zoom - 1.0) <= GEOMETRY.max_zoom_change
+
+
+def camera_pose(img: np.ndarray, g: LLCamGeometry = GEOMETRY) -> CameraPose:
+    edge = dock_edge_line(img, g)
+    notch = notch_period(img, g)
+    zoom = None if notch.period_px is None else notch.period_px / g.notch_period_ref_px
+    ppm = None if notch.period_px is None else notch.period_px / g.hole_pitch_mm
+    return CameraPose(edge, notch, zoom, ppm)
 
 
 # --- peg on the pin axis --------------------------------------------------------------
