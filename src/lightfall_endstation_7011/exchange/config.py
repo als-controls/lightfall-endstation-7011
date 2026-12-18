@@ -170,9 +170,13 @@ class Limits:
 # ret_dock_to_hole. Later the same day, after a second clean hole-1 grab and extraction,
 # Ron promoted approach and extract too ("yes, promote both"); use their camera guards
 # (extract: per-step deflection limit ~0.4 mm for the slack-taking moves).
-# Insertion and every EPS command stay per action.
+# Ron promoted ret_insert after the third clean hole-1 insertion the same day ("yes
+# complete the promotion"); guard it with a per-step deflection limit of ~0.18 mm (the
+# friction step near 18 mm is +0.13..+0.151) and stop_when seated.
+# Every EPS command stays per action.
 BATCH_APPROVAL_STEPS: frozenset[str] = frozenset(
-    {"dock_to_hole", "clear_dock", "ret_dock_to_hole", "ret_retract", "approach", "extract"})
+    {"dock_to_hole", "clear_dock", "ret_dock_to_hole", "ret_retract", "approach", "extract",
+     "ret_insert"})
 
 
 @dataclass(frozen=True)

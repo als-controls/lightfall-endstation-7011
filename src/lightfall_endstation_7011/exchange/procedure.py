@@ -193,7 +193,8 @@ RETURN_TO_LL: tuple[Step, ...] = (
          "max_deflection_mm, max_deflection_step_mm; watch peg.pin_out_mm fall to 0"),
         "The pin slides in (dock lifts slightly while it does); the flange ends against the "
         "washer stack (pin_out_mm ≈ 0).",
-        "Guarded queue: deflection limits stop a jam; pin_out_mm gives progress and seating.",
+        "Guarded queue: deflection limits stop a jam; pin_out_mm gives progress and seating. "
+        "Promoted to one approval per step (Ron, 2026-12-17).",
     ),
     Step(
         "ret_release", "ll", "Open the gripper",

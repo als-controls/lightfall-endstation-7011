@@ -305,6 +305,17 @@ def test_batch_queue_asks_once_and_gives_one_verdict(io, tmp_path):
     assert report["executed"] == 3 and report["streak"] == 3
 
 
+def test_promoted_steps_include_insertion():
+    # Ron, 2026-12-17: ret_insert promoted after the third clean hole-1 insertion.
+    from lightfall_endstation_7011.exchange.config import BATCH_APPROVAL_STEPS
+    assert BATCH_APPROVAL_STEPS == {
+        "dock_to_hole", "clear_dock", "ret_dock_to_hole", "ret_retract",
+        "approach", "extract", "ret_insert"}
+    for still_per_action in ("align_slot", "rotate_to_exchange", "check_rotation",
+                             "ret_align", "ret_check_rotation", "grip", "ret_release"):
+        assert still_per_action not in BATCH_APPROVAL_STEPS
+
+
 def test_batch_only_for_promoted_steps(io, tmp_path):
     op = ScriptedOperator()
     s = _session(io, op, tmp_path)
