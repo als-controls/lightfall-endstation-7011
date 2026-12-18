@@ -148,7 +148,8 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "such as seated/released reached). Read the per-action results before proposing "
             "more. At most 20 actions. approval=\"per_step\": ONE approval dialog for the "
             "whole queue and ONE verdict at the end, only for motor moves in steps the "
-            "operator promoted (dock_to_hole, clear_dock, ret_dock_to_hole, ret_retract); "
+            "operator promoted (dock_to_hole, clear_dock, ret_dock_to_hole, ret_retract, "
+            "approach, extract); "
             "interlocks, readback, camera and guard still run on every move."
         ),
         input_schema={

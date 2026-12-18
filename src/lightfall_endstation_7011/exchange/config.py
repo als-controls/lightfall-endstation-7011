@@ -140,10 +140,15 @@ class Limits:
     # grabber_ll_max_mm by +2.4 mm for the grabber_z frame shift (park 1.6 -> 3.99);
     # the offset was only measured at park, so find seating by eye. The approach
     # threshold below was deliberately left at 23.0 (more fine steps, not fewer).
-    gripper_window_mm: tuple[float, float] = (26.9, 30.9)
+    # Upper end raised 30.9 -> 32.9 with grabber_ll_max_mm (Ron, 2026-12-17) so the
+    # gripper can still be operated at the new top.
+    gripper_window_mm: tuple[float, float] = (26.9, 32.9)
     # Highest grabber Z that stays in the LL. Above it the grabber enters the chamber,
     # which stays refused until the chamber leg is configured (geometry unknown).
-    grabber_ll_max_mm: float = 30.9
+    # 30.9 -> 32.9 on 2026-12-17 (Ron: "expand the grabber z limit 2 mm; we'll try to
+    # reach bigger deflection next time"): on the second hole-1 return the seat came at
+    # ~30.45 and the dock deflection was still rising at ~0.15 mm/mm at the 30.9 cap.
+    grabber_ll_max_mm: float = 32.9
     chamber_enabled: bool = False
     # The grabber may only rise above grabber_clearance_mm with ll_rot within this of a
     # face exchange angle (mod 360); otherwise it climbs into the side/back of the dock.
@@ -162,9 +167,12 @@ class Limits:
 # Ron, 2026-12-17, after the hole 1 return: "The long moves that are mostly clear should
 # become single approval." (ret_dock_to_hole 8/8 clean, clear_dock 9/9 clean, and he asked
 # for ret_retract to go in one go.) dock_to_hole is the load_from_ll twin of
-# ret_dock_to_hole. Insertion, approach, extraction and every EPS command stay per action.
+# ret_dock_to_hole. Later the same day, after a second clean hole-1 grab and extraction,
+# Ron promoted approach and extract too ("yes, promote both"); use their camera guards
+# (extract: per-step deflection limit ~0.4 mm for the slack-taking moves).
+# Insertion and every EPS command stay per action.
 BATCH_APPROVAL_STEPS: frozenset[str] = frozenset(
-    {"dock_to_hole", "clear_dock", "ret_dock_to_hole", "ret_retract"})
+    {"dock_to_hole", "clear_dock", "ret_dock_to_hole", "ret_retract", "approach", "extract"})
 
 
 @dataclass(frozen=True)

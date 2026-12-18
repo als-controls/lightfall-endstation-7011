@@ -94,7 +94,8 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   missed target or not-as-expected. `approval: "per_step"` asks **once** for the whole
   queue and once for the verdict at the end; only for motor moves in the promoted steps
   (`dock_to_hole`, `clear_dock`, `ret_dock_to_hole`, `ret_retract`; Ron, 2026-12-17:
-  "The long moves that are mostly clear should become single approval"). Every move is
+  "The long moves that are mostly clear should become single approval"; `approach` and
+  `extract` added the same day after a second clean hole-1 grab). Every move is
   still interlock-checked on fresh readings, read back, observed and guarded; the
   queue stops at the first problem and the verdict dialog says why. Everything else
   stays per action. An optional camera `guard` also stops it:
@@ -227,6 +228,13 @@ he saw deflection, then opened the gripper. With the gripper closed and the peg
 pushed up, the image grabber height read 0.6–0.75 mm low; once open it agreed. Relax
 `max_grabber_error_mm` to about 1.0–1.5 for insertion.
 
+Second hole-1 insertion (2026-12-17): same friction plateau (+0.21–0.24 mm from ~18 mm),
+camera `seated` at 30.40. Past the seat the deflection does **not** jump: it ramps,
+≈+0.015 mm per 0.05 mm step at first, falling to ≈0.15 mm/mm by 30.9 (+0.30 mm total),
+never tracking grabber Z 1:1 (likely the peg sliding in the closed grip). So a per-step
+guard will not catch the seat; watch the rise above the plateau. Ron wants to see the
+deflection before opening, and the LL cap was raised 30.9 → 32.9 to push further.
+
 Upward grabber_z moves sometimes report "move failed" after ~1 s although they
 completed (26.95 and 30.1 on 2026-12-17). Check the readback and the camera, tell the
 operator, then ask before going on.
@@ -282,7 +290,7 @@ The operator's remarks are the most valuable output: quote them exactly in
 Trust ladder:
 - **Now:** one approval per action, except the promoted steps below.
 - **Next:** one approval per step: `dock_to_hole`, `clear_dock`, `ret_dock_to_hole`,
-  `ret_retract` since 2026-12-17 (`approval: "per_step"`).
+  `ret_retract`, `approach`, `extract` since 2026-12-17 (`approval: "per_step"`).
 - **Then:** supervised automatic, stopping on any anomaly.
 - **Finally:** automatic.
 
