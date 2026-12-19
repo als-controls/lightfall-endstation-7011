@@ -52,13 +52,14 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
     insertion);
   - hole pitch 12.60 mm, not 12 (the log centres agree: 132.0 → 144.6);
   - hole 3: about 145.7, beyond the 140 LL Z soft limit;
-  - hole 4 (face B): **between holes 1 and 2** (Ron, 2026-12-18), so about 126.84
-    (hole 1 + half a pitch). An estimate: never transferred in this frame, and the
-    logged 139.5 is from an older frame that does not convert. Find it by eye in face
-    B's slot view (-90) first. Hole 5 is probably between holes 2 and 3 (~139.4).
+  - hole 4 (face B): **126.845** (2026-12-18, pin-engaged: first hole-4 insertion).
+    It is hole 1 + half a pitch, between holes 1 and 2 as Ron said; centred by eye in
+    face B's slot view (-88.49). The logged 139.5 is from an older frame and does not
+    convert. Template `face_b.hole4` (pin-engaged) aligns it from the camera. Hole 5 is
+    probably between holes 2 and 3 (~139.4), unproven.
 
   `ll_z` repeated to ~0.03 mm over a 12.6 mm round trip on 2026-12-18. Templates
-  `face_a.hole1` and `face_a.hole2` (both pin-engaged) align the dock from the camera;
+  `face_a.hole1`, `face_a.hole2` and `face_b.hole4` (all pin-engaged) align the dock from the camera;
   the dock profile repeats hole to hole, so the hole-1 template also read hole 2 to
   0.006 mm. For a new slot, start at the pitch estimate and align by eye in the slot view
   (the operator can only judge a slot that faces the camera or has a pin in it).
@@ -66,14 +67,14 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   in today's frame).** Face A (holes 1–3): back at `ll_rot` 0, UP at -90, toward the
   Load Lock Cam at -180 (slot view, taught), down at -270 (= +90, exchange angle).
   Face B (holes 4–5): up at 0, toward the camera at -90, down at -180. The down angles
-  are derived; confirm each by eye on first use. Face B has never been used in this
-  frame: with Ron's 2026-12-18 offset (face A passes at -268.485, 1.5° from nominal) it
-  probably passes near -178.5, but only a parked sweep and the operator decide. At -180
+  are derived; confirm each by eye on first use. **Face B was first used on
+  2026-12-18 (evening)**: hole 4 took the peg at **-178.06**, exactly 90° from face A's
+  pass angle in the same frame (-268.06). Its slot view is -88.49 (taught). At -180
   the Load Lock Cam looks into face A (pegs in holes 1-3 point at the camera), so the
-  dock edge it sees is face A's plate edge (≈857 px, not ≈844), the notch zoom check is
-  not available (it reports nothing, not a failure), and no face A template or rotation
-  reference applies: face B needs its own baseline, sweep curve, template
-  (`face_b.hole4`) and reference. `ll_rot` moves are limited to 95° each,
+  dock edge it sees is face A's plate edge (≈853 px at the pass angle, not ≈844), the
+  notch zoom check is not available (it reports nothing, not a failure), and no face A
+  template or rotation reference applies: face B has its own sweep curve, template
+  (`face_b.hole4`) and reference (`face_b.hole4`). `ll_rot` moves are limited to 95° each,
   so 180° turns go in two moves. **Face changes with a peg on the grabber** happen at
   the clear position: with the gripper commanded closed (or unreadable) the interlocks
   refuse an `ll_rot` move that leaves ±5° of a face exchange angle unless LL Z ≤ 106.5
@@ -81,8 +82,12 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   within 2.5° (mod 360) of a face exchange angle. On 2026-12-17 face A
   only passed the flange at -268.06 (1.94° from -270), found by hand; -269.05 still
   collided. On 2026-12-18 Ron offset the `ll_rot` zero on purpose and the camera sweep
-  found the pass angle at readback **-268.485** (≈-0.43° vs before); the grabber passed
-  holes 1 and 2 there with no contact. The side camera cannot see the peg tilt along its line of sight, but the dock
+  found the pass angle at readback -268.485 (≈-0.43° vs before); the grabber passed
+  holes 1 and 2 there with no contact. **After the Lightfall restart that evening the
+  offset was gone**: the sweep against `face_a.hole2` crossed at -268.06 again, and
+  -268.487 read +0.8 px (≈0.4° off). Treat every remembered `ll_rot` readback as stale
+  after a restart or an offset change; the parked sweep against the hole's reference
+  decides. The side camera cannot see the peg tilt along its line of sight, but the dock
   edge height reads the rotation (see Rotation check); still ask the operator to check
   from another view.
 - **New hardware since 2026-10-20.** The gripper (larger chamfer, opens to 9 mm) and the
@@ -102,7 +107,11 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
 
 - `exchange_preflight`: the read-only pre-run check. Proposals are refused until it
   passes in this session.
+- `exchange_emergency_stop` (`reason`): stops every exchanger axis now and latches (see
+  Emergency stop). Use it the moment something goes wrong during motion; you cannot
+  reset it.
 - `exchange_status`, `exchange_procedure`, `exchange_trust_report`: read-only.
+  `exchange_status` includes `emergency_stop` (tripped, reason, source).
   `exchange_procedure` takes `procedure`: `load_from_ll` (default) or `return_to_ll`
   (put a held peg back into the dock); proposals accept step ids from either.
 - `exchange_propose_move` / `exchange_propose_command`: **one** action each. Interlocks
@@ -114,11 +123,10 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
 - `exchange_propose_sequence`: a queue of up to 20 actions, each with its own dialogs,
   returning only when all are done or at the first refusal, rejection, timeout, error,
   missed target or not-as-expected. `approval: "per_step"` asks **once** for the whole
-  queue and once for the verdict at the end; only for motor moves in the promoted steps
-  (`dock_to_hole`, `clear_dock`, `ret_dock_to_hole`, `ret_retract`; Ron, 2026-12-17:
-  "The long moves that are mostly clear should become single approval"; `approach` and
-  `extract` added the same day after a second clean hole-1 grab, `ret_insert` after a
-  third clean hole-1 insertion). Every move is
+  queue and once for the verdict at the end; for motor moves in any LL step (promoted
+  step by step on 2026-12-17, starting with the long clear moves; the rest on 2026-12-18
+  after the first hole-4 transfer, Ron: "any that still need multiple approvals can be
+  relaxed"). EPS commands (`grip`, `ret_release`, gate) stay one approval each. Every move is
   still interlock-checked on fresh readings, read back, observed and guarded; the
   queue stops at the first problem and the verdict dialog says why. Everything else
   stays per action. An optional camera `guard` also stops it:
@@ -149,6 +157,24 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
 
 Every action goes through these tools. Leave the generic Lightfall move tools for other
 work: only these tools carry the interlocks, the approval dialog and the journal.
+
+### Emergency stop
+
+The Sample Transfer panel has a red **STOP ALL MOTION** button (panel action
+`emergency_stop`; tool `exchange_emergency_stop`), added on 2026-12-18 as the condition
+for working toward supervised automatic (Ron). It sends a stop to every exchanger axis
+and every motor on the panel at once, and latches:
+- every exchange proposal, queue, sweep and teach is refused while latched (the refusal
+  says so); a running queue or sweep ends at its next action, and the move in progress
+  reports "stopped by the emergency stop";
+- only the operator resets it (Reset button on the panel, with a confirmation). No tool
+  resets it; never ask for a reset to be skipped.
+- trips and resets are journaled (`estop` entries).
+
+After a stop: `exchange_status`, then ask the operator what they saw and record it with
+`exchange_remark`. The machine may have stopped mid-move (a grabber partway up, the dock
+partway across): the next action starts from the read-back state, never from the plan,
+and a climb needs a fresh `ll_rot` approach first.
 
 ### Pre-run check
 
@@ -205,7 +231,8 @@ Align slots in the **slot view**, not the exchange view:
   the grabber parked.
 2. `ll_z` in small moves until the operator says the slot is centred on the
    grabber axis. Teach `ll_z.slot.<n>` only as a hint, since `ll_z` drifts.
-3. `ll_rot` back to that face's exchange angle (face A: ≈-270°, face B: ≈-180°).
+3. `ll_rot` back to that face's exchange angle (face A: -268.06, face B: -178.06 in the
+   2026-12-18 evening frame; confirm with the rotation check sweep).
 Ask the operator to confirm the slot is still centred after rotating back. That check is
 evidence for whether the rotation is repeatable enough to rely on.
 
@@ -244,7 +271,9 @@ otherwise `ref_ll_z_mismatch` and no estimate). Taught: `face_a` (hole 1, 842.79
 the old readback -268.06, peg seated in hole 1) and `face_a.hole2` (844.71 px at
 -268.487, peg seated in hole 2, backlash taken up). At the pass angle the hole-1
 reference reads +0.45…+0.68 px with a peg in hole 1 (target ≈+0.45…+0.55 at hole 1);
-`face_a.hole2` reads 0 by construction. Re-teach the hole-1 reference the same way
+`face_a.hole2` reads 0 by construction. `face_b.hole4`: 852.88 px at -178.061, peg
+seated in hole 4, backlash taken up (2026-12-18); three approaches to -178.06 read
+852.81–852.87. Re-teach the hole-1 reference the same way
 (`face_a.hole1`) when next at hole 1 with the grabber parked. For a new hole, sweep
 against the nearest reference and go to the angle proven at a neighbouring hole (the
 dock is rigid; a constant dy shift between holes is the edge tilt, not a rotation);
@@ -255,12 +284,17 @@ of 2026-12-17/18, relative to the pass angle: -2.2° +3.53 px, -1.7° +2.90, -1.
 -0.7° +1.33, -0.2° +0.47, +0.3° -0.62, +0.8° -1.73 (≈2.2 px/° near the good angle; the
 sweeps agree to 0.01 px within ±0.3°, 0.1–0.5 px further out). The `est_offset_deg` /
 `suggest_ll_rot` of a single observation ignore the backlash state: hints only; the
-sweep decides.
+sweep decides. Face B (`face_b`, hole 4, mean of two sweeps of 2026-12-18 relative to
+-178.061): linear at ≈-1.9 px/° (-2.4° +4.42 px … +1.6° -3.23), the two sweeps 0.1–0.7
+px apart. It has **no feature at the pass angle**, so it measures rotation against the
+reference but cannot find the pass angle on its own: for a new face B hole, finish at
+the angle proven at hole 4.
 
 ### Approaching the peg
 
 Above 23 mm the grabber moves in ≤2 mm steps (the interlocks enforce it; raised from
-1 mm on 2026-12-17). Use smaller steps (0.2–0.5 mm) in the last 2 mm before the expected
+1 mm on 2026-12-17). The limit applies to any move that starts above 23, downward too:
+a retract queue must step down below 23 (e.g. 22.9) before the long move to park. Use smaller steps (0.2–0.5 mm) in the last 2 mm before the expected
 seat. Take the dock baseline with the grabber parked first, then run the climb as a
 guarded queue with `stop_when: ["seated"]`; a `max_deflection_step_mm` trip before the
 rim starts shrinking is the collision signature. After each step, ask the operator whether the dock lifted or the prongs touched.
@@ -309,12 +343,26 @@ deflection, friction step +0.14 at 18.5, plateau +0.23–0.24, seated at 30.00, 
 in at 30.20, ramp from 30.15, stopped at 30.30 (+0.294); `face_a.hole2` template taught
 there before release. The plateau varies run to run (+0.23 to +0.38): use
 `max_deflection_mm` ≈0.5 until seated, then the 0.05 mm seat queue with
-`max_deflection_mm` ≈ plateau + 0.05. On retract, the dock relaxes ≈0.2 mm in the first
+`max_deflection_mm` ≈ plateau + 0.05. Hole 2 pickup, 2026-12-18 evening: seated at
+**29.80** (rim 8 px, +0.045 mm), 0.2 mm lower than that morning's 30.00, so stop on the
+camera, not on a remembered height; released at 9.50 (tip gap 0.68 mm), dip only
+-0.066 mm.
+
+**Hole 4 (face B, first insertion, 2026-12-18):** tip in at ≈9.5 with no deflection
+(≤0.007 mm to 16.5), then a friction step of **+0.38 mm** between 16.5 and 18.5
+(2.5× holes 1/2; the pin went only 1.3 mm deeper for 2 mm of travel and the grabber
+read 0.48 mm low in the image while the peg slid in the grip). Ron judged it fine and
+stepped on by hand ("It was fine. I stepped it further and it didn't deflect anymore"):
+plateau +0.41–0.44 from 18.5 to the seat, camera `seated` at 29.70, ramp from 29.75
+(+0.016 per 0.05 mm), stopped at 29.90 (+0.504, pin out 0.01) and released there.
+Guard for hole 4: `max_deflection_step_mm` ≈0.40 through 16–19 mm (keep 0.08 for the
+tip entry, which is the rotation test), `max_deflection_mm` ≈0.6 until seated, then the
+0.05 mm seat queue with `max_deflection_mm` ≈ plateau + 0.07. On retract, the dock relaxes ≈0.2 mm in the first
 step off the seat (that no longer trips the step guard) and stays ≈+0.1 mm high at park
 (backlash), so re-approach `ll_rot` before the next climb.
 
 Upward grabber_z moves sometimes report "move failed" after ~1 s although they
-completed (26.95 and 30.1 on 2026-12-17, 14.5 on 2026-12-18). Check the readback and the camera, tell the
+completed (26.95 and 30.1 on 2026-12-17, 14.5 and 12.5 on 2026-12-18). Check the readback and the camera, tell the
 operator, then ask before going on.
 
 ### Camera guidance
@@ -364,7 +412,12 @@ it was calibrated on. Trust them in that order, and say which one a decision res
   queue guards stop: tell the operator the camera was moved and that the windows,
   baselines, templates and references need re-checking before any camera reading is
   trusted. Baselines and references taught before 2026-12-18 carry no slope, so the
-  roll check starts once they are re-taught. Horizontal camera shift is not measured
+  roll check starts once they are re-taught. The roll is read from the dock edge, so the
+  dock turning within the `ll_rot` backlash also moves it: after the hole 2 extraction on
+  2026-12-18 it read -0.062° with the camera untouched (chamber region shift -0.12 px,
+  zoom unchanged) and was normal again at the next baseline. When only the roll trips,
+  check `camera_shift_px` and zoom and re-approach `ll_rot` before calling the camera
+  moved. Horizontal camera shift is not measured
   (no fixed feature yet). The Sample Transfer panel can draw all windows and readings
   over the live Load Lock Cam ("Overlay" checkbox, panel action
   `set_loadlock_overlay`).
@@ -380,11 +433,12 @@ The operator's remarks are the most valuable output: quote them exactly in
 `exchange_remark` and connect them to the step.
 
 Trust ladder:
-- **Now:** one approval per action, except the promoted steps below.
-- **Next:** one approval per step: `dock_to_hole`, `clear_dock`, `ret_dock_to_hole`,
-  `ret_retract`, `approach`, `extract`, `ret_insert` since 2026-12-17
-  (`approval: "per_step"`).
-- **Then:** supervised automatic, stopping on any anomaly.
+- **Was:** one approval per action.
+- **Now:** one approval per queue for every LL motor step (`approval: "per_step"`,
+  since 2026-12-18); EPS commands one approval each.
+- **Next:** supervised automatic, stopping on any anomaly. The emergency stop (panel
+  button, `exchange_emergency_stop`) is in place for it; what it still needs is decided
+  with the operator.
 - **Finally:** automatic.
 
 `exchange_trust_report` marks a step as a `promotion_candidate` after a streak of

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from lightfall_endstation_7011.exchange.config import ExchangeConfig
+from lightfall_endstation_7011.exchange.estop import ESTOP, EmergencyStop, stop_device
 from lightfall_endstation_7011.exchange.interlocks import MachineState
 
 
@@ -50,6 +51,7 @@ class CatalogIO:
         call_main: Callable[[Callable[[], Any]], Any] = lambda fn: fn(),
         signal_factory: Callable[[str], Any] | None = None,
         read_timeout: float = 2.0,
+        estop: EmergencyStop | None = None,
     ) -> None:
         self.config = config
         self._catalog_getter = catalog_getter
@@ -65,6 +67,10 @@ class CatalogIO:
         # once while its channel is still unconnected; the channel keeps connecting in the
         # background and is used as soon as it comes up. preflight() retries them all.
         self._dead: set[str] = set()
+        # The emergency stop sends a stop to every axis resolved so far (all five after
+        # the first snapshot) and refuses new moves until the operator resets it.
+        self.estop = estop or ESTOP
+        self.estop.register_stopper("exchange_axes", self.stop_all)
 
     # --- resolution -------------------------------------------------------------------
 
@@ -190,6 +196,11 @@ class CatalogIO:
     # --- writes -----------------------------------------------------------------------
 
     def move(self, axis: str, target: float, timeout: float) -> float | None:
+        label = self.config.axes[axis].label
+        try:
+            self.estop.check()
+        except Exception as exc:
+            raise HardwareError(f"{label}: not moved: {exc}") from exc
         dev = self.motor(axis)
         status = dev.set(target)
         try:
@@ -198,8 +209,24 @@ class CatalogIO:
             try:
                 dev.stop()
             finally:
-                raise HardwareError(f"{self.config.axes[axis].label}: move failed: {exc}") from exc
+                if self.estop.tripped:
+                    raise HardwareError(f"{label}: stopped by the emergency stop") from exc
+                raise HardwareError(f"{label}: move failed: {exc}") from exc
+        if self.estop.tripped:  # the stop may complete the status without an error
+            raise HardwareError(f"{label}: stopped by the emergency stop at "
+                                f"{_position(dev)}")
         return _position(dev)
+
+    def stop_all(self) -> None:
+        """Send a stop to every resolved axis without waiting (emergency stop)."""
+        errors = []
+        for axis, dev in list(self._motors.items()):
+            try:
+                stop_device(dev)
+            except Exception as exc:  # noqa: BLE001 - stop the others regardless
+                errors.append(f"{axis}: {exc}")
+        if errors:
+            raise HardwareError("; ".join(errors))
 
     def command(self, key: str) -> None:
         pv = self.config.commands[key].pv

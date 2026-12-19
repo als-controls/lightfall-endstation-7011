@@ -62,6 +62,14 @@ TEMPLATE_ROT_TOL = 5.0
 ROTATION_CURVES: dict[str, list[tuple[float, float]]] = {
     "face_a": [(-2.215, 3.53), (-1.717, 2.90), (-1.212, 2.00), (-0.714, 1.33),
                (-0.216, 0.47), (0.0, 0.0), (0.288, -0.62), (0.786, -1.73)],
+    # Face B at hole 4 (2026-12-18): mean of two parked sweeps (grabber empty, then holding
+    # the peg after a round trip to the clear position; they agree to +0.1..+0.7 px),
+    # relative to the pass angle -178.061 and the face_b.hole4 reference (852.88 px).
+    # Linear, about -1.9 px/deg, with no feature at the pass angle: it measures rotation
+    # relative to the reference, it cannot find the pass angle by itself.
+    "face_b": [(-2.443, 4.42), (-1.939, 3.44), (-1.441, 2.71), (-0.943, 1.68),
+               (-0.438, 0.69), (0.0, 0.0), (0.060, -0.16), (0.558, -1.02), (1.062, -2.21),
+               (1.560, -3.23)],
 }
 # A rotation reference applies within this of the LL Z it was taught at (the edge height
 # changes along the dock: +1.15 px over the 12.6 mm from hole 1 to hole 2 on face A).

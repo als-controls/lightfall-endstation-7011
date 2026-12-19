@@ -50,11 +50,11 @@ CHECK_ROTATION = Step(
      "0.5 deg overtravel by hand (2026-12-18: that left the dock 0.6 deg short)",
      "the climb must follow this approach directly: long ll_z moves and insertion pushes "
      "turn the dock within the backlash",
-     "face B (hole 4) has no rotation curve or reference yet: at -180 cam-LL sees face "
-     "A's plate edge, a different edge from face A's exchange view, so the first parked "
-     "sweep maps the curve (no est_offset_deg until it is in ROTATION_CURVES) and the "
-     "reference (teach_rotation_ref face_b.hole4) is taught only after the grabber has "
-     "passed hole 4's flange with the operator watching"),
+     "face B (hole 4): at -180 cam-LL sees face A's plate edge (≈853 px); its curve is "
+     "linear (≈-1.9 px/deg, ROTATION_CURVES face_b) with no feature at the pass angle, so "
+     "sweep and finish at the proven angle (-178.06 on 2026-12-18) against the "
+     "face_b.hole4 reference (852.88 px); for hole 5 go to hole 4's angle and teach "
+     "face_b.hole5 once the grabber has passed its flange"),
     "Dock edge at the target height when approached from the sweep's side; the operator "
     "agrees the peg points straight down (ideally from a second view).",
     "Camera-only once the edge-vs-angle curve is calibrated over the offsets in use; "
@@ -75,8 +75,8 @@ LOAD_FROM_LL: tuple[Step, ...] = (
         "dock_to_hole", "ll", "Bring the dock over the grabber",
         "Move the dock from the clear position to near the target hole, grabber parked.",
         ("ll_z from the clear position toward the hole hint (hole 1: 120.544, hole 2: "
-         "133.144 on 2026-12-18; pitch 12.60 mm; hole 4, face B: ~126.84 = hole 1 + half "
-         "a pitch, an estimate never transferred, so find it by eye in the slot view), "
+         "133.144 on 2026-12-18; pitch 12.60 mm; hole 4, face B: 126.845, pin-engaged "
+         "2026-12-18; the face_b.hole4 template aligns it from the camera), "
          "≤15 mm moves (one approval per queue: approval=\"per_step\")",
          "a face change (e.g. face A -> face B for hole 4) happens at the clear position "
          "BEFORE this move when a peg may be on the grabber (interlock), never over the "
@@ -89,8 +89,8 @@ LOAD_FROM_LL: tuple[Step, ...] = (
         "rotate_to_slot_view", "ll", "Rotate the dock to the slot view",
         "Show the slots face-on to cam-LL so the target slot can be lined up by eye.",
         ("ll_rot -> slot-view angle for the target slot's face (face A: -180°, taught "
-         "2026-12-17; face B: -90°, derived, never used: face A then points UP, so check "
-         "any peg in holes 1-3 clears)",
+         "2026-12-17; face B: -88.487, taught 2026-12-18 with that day's offset: face A then "
+         "points UP, so check any peg in holes 1-3 clears)",
          "≤95° per move: from face A's exchange angle to -90 is two moves"),
         "cam-LL looks into the slot face; the target slot and its neighbours are visible.",
         "Needs taught slot-view angles per face; then a single move plus a vision check "
@@ -108,10 +108,9 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "rotate_to_exchange", "ll", "Rotate back to the exchange orientation",
         "Point the slot's peg down at the grabber.",
-        ("ll_rot -> exchange angle for this face (face A: readback -268.485 since Ron's "
-         "2026-12-18 offset; face B: ≈-180 nominal, probably near -178.5 with that offset "
-         "if the faces are 90° apart, never proven: the rotation check sweep decides; "
-         "confirm by eye)",),
+        ("ll_rot -> exchange angle for this face (2026-12-18 evening frame: face A -268.06, "
+         "face B -178.06, 90° apart; the morning's -268.485 was lost with a restart, so "
+         "readbacks are hints: the rotation check sweep decides)",),
         "Peg flange hanging below the holder, centred over the grabber.",
         "Single move; verify rotation returned (alignment template in the exchange view).",
     ),
@@ -193,10 +192,10 @@ RETURN_TO_LL: tuple[Step, ...] = (
         "ret_dock_to_hole", "ll", "Bring the dock back over the grabber",
         "Put the target hole above the peg with the grabber parked.",
         ("ll_z from the clear position toward the hole (hole 1: 120.544, hole 2: 133.144 "
-         "on 2026-12-18; hole 4: ~126.84, estimate), ≤15 mm moves; change face (if the "
+         "on 2026-12-18; hole 4: 126.845), ≤15 mm moves; change face (if the "
          "target is on the other face) at the clear position first, the interlocks refuse "
          "it over the axis with the gripper closed; ll_rot stays at the face's exchange angle (face A "
-         "readback -268.487 since Ron's 2026-12-18 offset), but the ll_z travel can turn "
+         "-268.06, face B -178.06 in the 2026-12-18 evening frame), but the ll_z travel can turn "
          "the dock within the backlash: the rotation check re-approaches it",
          "exchange_observe set_baseline=true once there (grabber parked): the deflection "
          "reference for this pose"),

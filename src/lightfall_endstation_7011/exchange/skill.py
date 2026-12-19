@@ -152,8 +152,7 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "such as seated/released reached). Read the per-action results before proposing "
             "more. At most 20 actions. approval=\"per_step\": ONE approval dialog for the "
             "whole queue and ONE verdict at the end, only for motor moves in steps the "
-            "operator promoted (dock_to_hole, clear_dock, ret_dock_to_hole, ret_retract, "
-            "approach, extract, ret_insert); "
+            "operator promoted (every LL step since 2026-12-18; never EPS commands); "
             "interlocks, readback, camera and guard still run on every move."
         ),
         input_schema={
@@ -419,10 +418,36 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
     async def exchange_trust_report(args: dict) -> dict[str, Any]:
         return result(get_session().report())
 
+    @tool(
+        name="exchange_emergency_stop",
+        description=(
+            "EMERGENCY STOP: stop every exchanger axis now and latch. While latched every "
+            "exchange action is refused and a running queue or sweep ends at its next "
+            "action. Use it the moment the camera or the operator reports something going "
+            "wrong during motion. You cannot reset it: only the operator can, with Reset on "
+            "the Sample Transfer panel. Then re-check the state (exchange_status) before "
+            "proposing anything."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"reason": {"type": "string", "description": "what you saw"}},
+            "required": ["reason"],
+        },
+    )
+    async def exchange_emergency_stop(args: dict) -> dict[str, Any]:
+        from lightfall_endstation_7011.exchange.estop import ESTOP  # noqa: PLC0415
+
+        estop = ESTOP
+        try:  # creating the session registers its axes with the stop
+            estop = getattr(get_session(), "estop", None) or ESTOP
+        except Exception:  # noqa: BLE001 - stop regardless
+            pass
+        return result(estop.trip(str(args.get("reason", "")), source="agent"))
+
     return [exchange_preflight, exchange_status, exchange_procedure, exchange_propose_move,
             exchange_propose_sequence, exchange_rotation_sweep, exchange_propose_command,
             exchange_observe,
-            exchange_teach, exchange_remark, exchange_trust_report]
+            exchange_teach, exchange_remark, exchange_trust_report, exchange_emergency_stop]
 
 
 AXIS_KEYS = ("ll_z", "ll_rot", "grabber_rot", "grabber_z", "theta")

@@ -56,6 +56,7 @@ def test_tool_names():
         "exchange_preflight", "exchange_status", "exchange_procedure", "exchange_propose_move",
         "exchange_propose_sequence", "exchange_propose_command", "exchange_observe",
         "exchange_teach", "exchange_remark", "exchange_trust_report", "exchange_rotation_sweep",
+        "exchange_emergency_stop",
     }
 
 
@@ -181,3 +182,16 @@ def test_sequence_unknown_approval_is_an_error():
         "actions": [{"axis": "ll_z", "target": 100.0, "rationale": "out"}],
     }))
     assert out["is_error"]
+
+
+def test_emergency_stop_tool_trips_but_cannot_reset():
+    from lightfall_endstation_7011.exchange.estop import EmergencyStop
+
+    s = _Session()
+    s.estop = EmergencyStop()
+    stopped = []
+    s.estop.register_stopper("axes", lambda: stopped.append(1))
+    out = asyncio.run(_tools(s)["exchange_emergency_stop"].handler({"reason": "dock lifted"}))
+    assert s.estop.tripped and stopped == [1]
+    assert s.estop.state().source == "agent" and "dock lifted" in str(out)
+    assert not any("reset" in name for name in _tools(s))

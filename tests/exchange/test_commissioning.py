@@ -308,14 +308,14 @@ def test_batch_queue_asks_once_and_gives_one_verdict(io, tmp_path):
     assert report["executed"] == 3 and report["streak"] == 3
 
 
-def test_promoted_steps_include_insertion():
-    # Ron, 2026-12-17: ret_insert promoted after the third clean hole-1 insertion.
+def test_every_ll_motor_step_is_promoted_but_eps_and_chamber_steps_are_not():
+    # Ron, 2026-12-18: "any that still need multiple approvals can be relaxed".
     from lightfall_endstation_7011.exchange.config import BATCH_APPROVAL_STEPS
-    assert BATCH_APPROVAL_STEPS == {
-        "dock_to_hole", "clear_dock", "ret_dock_to_hole", "ret_retract",
-        "approach", "extract", "ret_insert"}
-    for still_per_action in ("align_slot", "rotate_to_exchange", "check_rotation",
-                             "ret_align", "ret_check_rotation", "grip", "ret_release"):
+    from lightfall_endstation_7011.exchange.procedure import PROCEDURES
+
+    ll_steps = {st.id for steps in PROCEDURES.values() for st in steps if st.leg == "ll"}
+    assert BATCH_APPROVAL_STEPS == ll_steps - {"grip", "ret_release"}
+    for still_per_action in ("grip", "ret_release", "open_gate", "chamber_transfer"):
         assert still_per_action not in BATCH_APPROVAL_STEPS
 
 
@@ -323,7 +323,7 @@ def test_batch_only_for_promoted_steps(io, tmp_path):
     op = ScriptedOperator()
     s = _session(io, op, tmp_path)
     with pytest.raises(ValueError, match="promoted"):
-        run(s.propose_sequence(_clear_queue(140.0, step="align_slot"), batch=True))
+        run(s.propose_sequence(_clear_queue(140.0, step="grip"), batch=True))
     with pytest.raises(ValueError, match="motor moves"):
         run(s.propose_sequence(
             [SequenceItem("ret_retract", CommandAction("gripper_open"), "x")], batch=True))

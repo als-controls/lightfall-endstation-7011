@@ -106,9 +106,9 @@ SLOT_HINTS: dict[int, SlotHint] = {
     # estimate is hole 1 + half a pitch. The only logged value (139.5, 2024-12/2025-04)
     # is from an older frame and does not convert to anything between holes 1 and 2:
     # find the slot by eye in face B's slot view (ll_rot -90) before the first climb.
-    4: SlotHint(4, "B", 126.844, None,
-                "ESTIMATE hole 1 + pitch/2 (Ron 2026-12-18: between holes 1 and 2, on face "
-                "B); never transferred in today's frame; log range 2024-12/2025-04 is in an "
+    4: SlotHint(4, "B", 126.845, None,
+                "pin-engaged 2026-12-18 (first hole-4 insertion; centred by eye in face B's "
+                "slot view by Ron = hole 1 + pitch/2); log range 2024-12/2025-04 is in an "
                 "older frame (139.0-140.0) and does not convert"),
     # By the same logic hole 5 is probably between holes 2 and 3 (~139.4, just inside the
     # 140 soft limit); never logged, so no hint until it is seen.
@@ -122,10 +122,10 @@ SLOT_HINTS: dict[int, SlotHint] = {
 # toward the camera at -90, down at -180. Both down angles are derived from what was
 # seen at 0/-90/-180; confirm each by eye on first use. The interlocks only allow the
 # grabber to rise out of park at one of these angles (mod 360).
-# Face B has never been used for a transfer in this frame. Face A passes the flange at
-# readback -268.485 since Ron's 2026-12-18 ll_rot offset (1.5 deg from nominal), so if the
-# faces are exactly 90 deg apart face B passes near -178.5; only a parked sweep and the
-# operator's eye can establish it. Note: face B's exchange angle is face A's slot view, so
+# Pass angles in today's ll_rot frame (2026-12-18 evening, after a Lightfall restart that
+# seems to have dropped Ron's -0.43 deg offset of that morning): face A -268.06 (camera
+# sweep against face_a.hole2), face B -178.06 (= face A + 90 deg; first hole-4 insertion,
+# pin in with no deflection). Readbacks drift with offsets: the parked sweep decides. Note: face B's exchange angle is face A's slot view, so
 # at -180 cam-LL looks into face A (pegs in holes 1-3 point at the camera) while face B
 # points down at the grabber.
 FACE_EXCHANGE_ANGLES: dict[str, float] = {"A": -270.0, "B": -180.0}
@@ -218,10 +218,16 @@ class Limits:
 # Ron promoted ret_insert after the third clean hole-1 insertion the same day ("yes
 # complete the promotion"); guard it with a per-step deflection limit of ~0.18 mm (the
 # friction step near 18 mm is +0.13..+0.151) and stop_when seated.
-# Every EPS command stays per action.
+# 2026-12-18, after the first hole-4 (face B) transfer, Ron relaxed the rest: "any that
+# still need multiple approvals can be relaxed". Every LL step with motor moves now allows
+# one approval per queue (the emergency stop on the Sample Transfer panel was added the
+# same evening as the condition for moving toward supervised automatic).
+# Every EPS command stays per action (the batch path takes motor moves only).
 BATCH_APPROVAL_STEPS: frozenset[str] = frozenset(
-    {"dock_to_hole", "clear_dock", "ret_dock_to_hole", "ret_retract", "approach", "extract",
-     "ret_insert"})
+    {"precheck", "dock_to_hole", "rotate_to_slot_view", "align_slot", "rotate_to_exchange",
+     "check_rotation", "approach", "extract", "clear_dock",
+     "ret_precheck", "ret_dock_to_hole", "ret_align", "ret_check_rotation", "ret_insert",
+     "ret_retract"})
 
 
 # Steps whose parked ll_rot calibration sweep runs with one approval and one verdict

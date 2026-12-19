@@ -23,6 +23,7 @@ from lightfall_endstation_7011.exchange.config import (
     SLOT_HINTS,
     ExchangeConfig,
 )
+from lightfall_endstation_7011.exchange.estop import ESTOP, EmergencyStop, EStopState
 from lightfall_endstation_7011.exchange.hardware import ExchangeIO
 from lightfall_endstation_7011.exchange.interlocks import (
     Action,
@@ -54,6 +55,9 @@ def stop_reason(record: dict[str, Any], need_outcome: bool = True) -> str | None
     """Why a queue must stop after this record, or None if it went cleanly.
 
     ``need_outcome=False``: inside a one-approval queue, before the operator's verdict."""
+    if record.get("estop"):
+        why = record.get("error") or "; ".join(record.get("violations", []))
+        return f"emergency stop: {why}"
     decision = record.get("decision")
     if decision == "refused":
         return "refused by the interlocks: " + "; ".join(record.get("violations", []))
@@ -81,6 +85,7 @@ class CommissioningSession:
         run_blocking: Blocking = asyncio.to_thread,
         procedure: str = "load_from_ll",
         vision: Any = None,
+        estop: EmergencyStop | None = None,
     ) -> None:
         self.io = io
         self.approver = approver
@@ -93,6 +98,13 @@ class CommissioningSession:
         # Optional VisionService: when set, every executed action is followed by a
         # camera observation, shown in the outcome dialog and kept in the journal.
         self.vision = vision
+        # Emergency stop (Sample Transfer panel): latched -> every action is refused and
+        # a running queue/sweep ends at its next action. Trips and resets are journaled.
+        self.estop = estop or ESTOP
+        self.estop.add_listener(self._on_estop)
+
+    def _on_estop(self, state: EStopState, event: str) -> None:
+        self.journal.write("estop", event=event, **state.as_dict())
 
     # --- read-only --------------------------------------------------------------------
 
@@ -111,6 +123,7 @@ class CommissioningSession:
             "ll_rot_min_overtravel_deg": LL_ROT_MIN_OVERTRAVEL_DEG,
             "face_exchange_angles": FACE_EXCHANGE_ANGLES,
             "chamber_hints": CHAMBER_HINTS,
+            "emergency_stop": self.estop.state().as_dict(),
             "notes": [
                 "gripper_open_cmd is the COMMANDED state, not a sensor",
                 "grabber park is the lower stop (about 4.02 mm since 2026-12-17); grabber_parked "
@@ -366,6 +379,12 @@ class CommissioningSession:
 
     def _gate(self, record: dict[str, Any], step: str, action: Action) -> Any:
         """Session/step-level refusals. Returns the step info, or None if refused."""
+        if self.estop.tripped:
+            record["decision"] = "refused"
+            record["estop"] = True
+            record["violations"] = [self.estop.state().message()]
+            self.journal.write("move", **record)
+            return None
         if self.preflight_result is None or not self.preflight_result.passed:
             record["decision"] = "refused"
             record["violations"] = [
@@ -399,6 +418,10 @@ class CommissioningSession:
                        action: Action) -> list[str] | None:
         """Run an approved action, read back, observe. Fills ``record``; returns the
         lines for the outcome dialog, or None after a hardware error (record["error"])."""
+        if self.estop.tripped:  # tripped while a queue, sweep or dialog was open
+            record["estop"] = True
+            record["error"] = "not executed: " + self.estop.state().message()
+            return None
         before = None
         if self.vision is not None:
             before = await self._metrics_before(await self._run(self.io.snapshot))
@@ -415,8 +438,14 @@ class CommissioningSession:
                 parked_state = await self._run(self.io.snapshot)
                 if not _on_park_stop(action, parked_state, self.config):
                     parked_state = None
+            if self.estop.tripped:
+                record["estop"] = True
+                parked_state = None
             if parked_state is None:
                 record["error"] = str(exc)
+                if self.estop.tripped:
+                    record["estop"] = True
+                    record["after"] = _positions(await self._run(self.io.snapshot))
                 return None
             # Ended on the grabber's lower stop with the parked switch ON: the motor
             # reports failure there by design (Ron, 2026-12-17), so this is a park.
