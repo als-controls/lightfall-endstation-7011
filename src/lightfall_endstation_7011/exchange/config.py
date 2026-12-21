@@ -202,7 +202,9 @@ class Limits:
     # (tip ~5.8 mm below the underside at park). Rotation sweeps stay within the
     # tolerance. Added 2026-12-18 for hole 4 (face B), the first planned face change with
     # a peg on the grabber.
-    dock_clear_ll_z_mm: float = 106.5
+    # Raised 106.5 -> 108.0 on 2026-12-21 (Ron): turn ll_rot with a sample in the gripper
+    # once LL Z has the dock "reasonably out of range of the pin (~108)".
+    dock_clear_ll_z_mm: float = 108.0
     face_hold_tol_deg: float = 5.0
 
 

@@ -77,8 +77,9 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   (`face_b.hole4`) and reference (`face_b.hole4`). `ll_rot` moves are limited to 95° each,
   so 180° turns go in two moves. **Face changes with a peg on the grabber** happen at
   the clear position: with the gripper commanded closed (or unreadable) the interlocks
-  refuse an `ll_rot` move that leaves ±5° of a face exchange angle unless LL Z ≤ 106.5
-  (2026-12-18, for the first hole-4 transfer). The interlocks only let the grabber rise out of park
+  refuse an `ll_rot` move that leaves ±5° of a face exchange angle unless LL Z ≤ 108.0
+  (2026-12-18, for the first hole-4 transfer, at 106.5; raised to 108.0 on 2026-12-21,
+  Ron: dock "reasonably out of range of the pin (~108)"). The interlocks only let the grabber rise out of park
   within 2.5° (mod 360) of a face exchange angle. On 2026-12-17 face A
   only passed the flange at -268.06 (1.94° from -270), found by hand; -269.05 still
   collided. On 2026-12-18 Ron offset the `ll_rot` zero on purpose and the camera sweep
