@@ -142,6 +142,10 @@ class VisionStore:
     rotation_refs: dict[str, RotationRef] = field(default_factory=dict)
     # last reliable camera offset {dx, dy, score, t, frame}; None: never measured
     camera_offset: dict[str, Any] | None = None
+    # zoom reference re-taught after a camera change (2026-12-21): {notch_period_px
+    # (angle-corrected to the pivot), raw_period_px, ll_rot, ll_z, t, frame, note};
+    # None: compare with the 2026-12-17 calibration
+    zoom_ref: dict[str, Any] | None = None
     # a reliable offset that moved beyond the hold, waiting for a second frame to
     # confirm it (in memory only)
     camera_offset_pending: dict[str, Any] | None = None
@@ -156,6 +160,7 @@ class VisionStore:
             store.rotation_refs = {k: RotationRef(**r)
                                    for k, r in raw.get("rotation_refs", {}).items()}
             store.camera_offset = raw.get("camera_offset")
+            store.zoom_ref = raw.get("zoom_ref")
         return store
 
     def save(self) -> None:
@@ -165,6 +170,7 @@ class VisionStore:
             "templates": {k: asdict(t) for k, t in self.templates.items()},
             "rotation_refs": {k: asdict(r) for k, r in self.rotation_refs.items()},
             "camera_offset": self.camera_offset,
+            "zoom_ref": self.zoom_ref,
         }))
 
     def baseline_for(self, positions: dict[str, Any]) -> Baseline | None:
@@ -285,6 +291,45 @@ class VisionService:
         self.store.rotation_refs[face] = r
         self.store.save()
         return asdict(r)
+
+    def teach_zoom_ref(self, state: MachineState, note: str = "") -> dict[str, Any]:
+        """Re-teach the zoom reference after the camera was moved (knocked, re-aimed):
+        the notch period of this frame, corrected to the pivot angle, becomes what later
+        frames are compared with. Grabber parked, dock over the axis near face A's pass
+        angle (the notches must be in view). Does not change the windows, baselines,
+        templates or references; ``zoom_vs_calibration`` keeps reporting the scale
+        against the 2026-12-17 calibration they were taught in."""
+        z = state.positions.get("grabber_z")
+        if z is None or z > self.clearance_mm:
+            raise ValueError(f"teach the zoom reference with the grabber parked (grabber Z {z})")
+        rot = state.positions.get("ll_rot")
+        factor, d, extrap = llcam.zoom_angle_factor(rot, self.geometry)
+        if d is None or extrap:
+            raise ValueError(f"teach the zoom reference near face A's pass angle "
+                             f"({self.geometry.zoom_angle_pivot_deg:g}); ll_rot is {rot}")
+        img, path = self._capture("zoom_ref")
+        img, _ = self.register(img, path)
+        cam = llcam.camera_pose(img, self.geometry)
+        if cam.notch.period_px is None:
+            raise ValueError("no dock notches in view (notch score "
+                             f"{cam.notch.score:.2f}); move the dock over the grabber first")
+        period = cam.notch.period_px / factor
+        vs_cal = period / self.geometry.notch_period_ref_px - 1.0
+        if abs(vs_cal) > self.geometry.max_zoom_vs_calibration:
+            raise ValueError(f"zoom {100 * vs_cal:+.2f} % vs the calibration is beyond "
+                             f"±{100 * self.geometry.max_zoom_vs_calibration:g} %: the "
+                             "windows need re-checking before a new reference is taught")
+        self.store.zoom_ref = {
+            "notch_period_px": round(period, 3), "raw_period_px": round(cam.notch.period_px, 3),
+            "ll_rot": float(rot), "ll_z": float(state.positions.get("ll_z") or 0.0),
+            "zoom_vs_calibration": round(1.0 + vs_cal, 5), "t": time.time(),
+            "frame": path, "note": note,
+            "previous": self.store.zoom_ref,
+        }
+        self.store.save()
+        out = dict(self.store.zoom_ref)
+        out.pop("previous", None)
+        return out
 
     # --- observe ----------------------------------------------------------------------
 
@@ -448,7 +493,8 @@ def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
     dock: dict[str, Any] = {"edge_y": edge.y, "over_axis": edge.over_axis}
     base = store.baseline_for(pos)
     parked = z is not None and z <= parked_mm
-    camera = camera_reading(llcam.camera_pose(img, g), g, base if parked else None)
+    camera = camera_reading(llcam.camera_pose(img, g), g, base if parked else None,
+                            ll_rot=pos.get("ll_rot"), zoom_ref=store.zoom_ref)
     if offset is not None:
         camera["offset"] = {k: v for k, v in offset.items() if k != "problems"}
         if offset.get("problems"):
@@ -621,24 +667,47 @@ def face_at(ll_rot: float | None,
 
 
 def camera_reading(pose: llcam.CameraPose, g: llcam.LLCamGeometry = llcam.GEOMETRY,
-                   base: Baseline | None = None) -> dict[str, Any]:
-    """Roll and zoom of this frame, and whether they still match the calibration.
+                   base: Baseline | None = None, ll_rot: float | None = None,
+                   zoom_ref: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Roll and zoom of this frame, and whether they still match.
 
-    ``zoom`` is against the 2026-12-17 calibration (any pose with the dock's lower face
-    in view). ``roll_change_deg`` is the dock-underside slope against the one stored
-    with the baseline of this pose, only with the grabber parked (``base`` given): the
-    slope also depends on the dock pose and load. ``ok`` is False when either is out of
-    tolerance, None when neither could be measured."""
+    The notch period is first corrected for the dock angle (``ll_rot``; the notches look
+    closer together away from face A's pass angle, see
+    :func:`llcam.zoom_angle_factor`). ``zoom_vs_calibration`` is then against the
+    2026-12-17 calibration, and ``zoom`` against the re-taught ``zoom_ref`` when there is
+    one (else the calibration): ``zoom`` beyond ``max_zoom_change`` means the camera
+    moved since the reference; ``zoom_vs_calibration`` beyond ``max_zoom_vs_calibration``
+    means the fixed windows may no longer fit. ``zoom_raw`` is the uncorrected ratio.
+    ``roll_change_deg`` is the dock-underside slope against the one stored with the
+    baseline of this pose, only with the grabber parked (``base`` given): the slope also
+    depends on the dock pose and load. ``ok`` is False when any is out of tolerance, None
+    when nothing could be measured."""
     out: dict[str, Any] = {}
     problems: list[str] = []
     checked = False
     if pose.zoom is not None:
         checked = True
-        out.update(zoom=round(pose.zoom, 5), notch_period_px=round(pose.notch.period_px, 2),
+        factor, d, extrap = llcam.zoom_angle_factor(ll_rot, g)
+        period = pose.notch.period_px / factor
+        vs_cal = period / g.notch_period_ref_px
+        ref_period = (zoom_ref or {}).get("notch_period_px")
+        zoom = period / ref_period if ref_period else vs_cal
+        out.update(zoom=round(zoom, 5), zoom_vs_calibration=round(vs_cal, 5),
+                   zoom_raw=round(pose.zoom, 5),
+                   zoom_ref="taught" if ref_period else "calibration",
+                   notch_period_px=round(pose.notch.period_px, 2),
                    px_per_mm_dock=round(pose.px_per_mm_dock, 3))
-        if abs(pose.zoom - 1.0) > g.max_zoom_change:
-            problems.append(f"zoom {100 * (pose.zoom - 1):+.2f} % vs calibration "
+        if d is not None:
+            out["zoom_angle_delta_deg"] = round(d, 3)
+            if extrap:
+                out["zoom_angle_extrapolated"] = True
+        if abs(zoom - 1.0) > g.max_zoom_change:
+            what = "the taught zoom reference" if ref_period else "calibration"
+            problems.append(f"zoom {100 * (zoom - 1):+.2f} % vs {what} "
                             f"(limit ±{100 * g.max_zoom_change:g} %)")
+        elif ref_period and abs(vs_cal - 1.0) > g.max_zoom_vs_calibration:
+            problems.append(f"zoom {100 * (vs_cal - 1):+.2f} % vs calibration "
+                            f"(limit ±{100 * g.max_zoom_vs_calibration:g} %)")
     if pose.edge.valid:
         out.update(edge_slope_deg=round(pose.edge.slope_deg, 4),
                    edge_rms_px=round(pose.edge.rms_px, 3))

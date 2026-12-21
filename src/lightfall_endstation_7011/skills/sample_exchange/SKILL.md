@@ -443,7 +443,18 @@ it was calibrated on. Trust them in that order, and say which one a decision res
   Beyond ±0.3 % zoom or ±0.05° roll, `camera.ok` is false, `camera_ok` is false and
   queue guards stop: tell the operator the camera was moved and that the windows,
   baselines, templates and references need re-checking before any camera reading is
-  trusted. Baselines and references taught before 2026-12-18 carry no slope, so the
+  trusted. **Zoom is corrected for the dock angle and can be re-taught (2026-12-21).**
+  The notch period shrinks ≈0.04 %/° as the dock turns away from face A's pass angle
+  (fit on 156 frames, 0.07 % rms): uncorrected, the sweep overtravel to -272.7 plus a
+  -0.15 % knock tripped the supervised e-stop at -0.42 %. `zoom` is now angle-corrected
+  and compared with the **taught zoom reference** (`exchange_observe teach_zoom_ref=true`,
+  grabber parked near -268, `note` why) when there is one, else with the calibration;
+  `zoom_vs_calibration` (limit ±1 %) says when the fixed windows may stop fitting, and
+  `zoom_raw` is the uncorrected ratio. Re-teach the zoom reference after the camera is
+  knocked and `camera.offset` has settled, never to clear a trip mid-run without
+  checking what moved. Replay of 2026-12-21: morning sweeps 0.9997–1.0006 corrected;
+  the trip frame 0.9996 against a reference taught at hole 2.
+  Baselines and references taught before 2026-12-18 carry no slope, so the
   roll check starts once they are re-taught. The roll is read from the dock edge, so the
   dock turning within the `ll_rot` backlash also moves it: after the hole 2 extraction on
   2026-12-18 it read -0.062° with the camera untouched (chamber region shift -0.12 px,

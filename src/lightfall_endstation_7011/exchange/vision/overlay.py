@@ -156,8 +156,9 @@ def build_overlay(raw: np.ndarray, positions: dict[str, float | None] | None = N
     # Text block.
     t = out.text
     if cam.get("zoom") is not None:
-        t.append(f"zoom {100 * (cam['zoom'] - 1):+.2f} % (notch {cam['notch_period_px']:.1f}"
-                 f" px, {cam['px_per_mm_dock']:.2f} px/mm)")
+        ref = "ref" if cam.get("zoom_ref") == "taught" else "cal"
+        t.append(f"zoom {100 * (cam['zoom'] - 1):+.2f} % vs {ref} (notch "
+                 f"{cam['notch_period_px']:.1f} px, {cam['px_per_mm_dock']:.2f} px/mm)")
     else:
         t.append("zoom: notches not in view")
     if "roll_change_deg" in cam:

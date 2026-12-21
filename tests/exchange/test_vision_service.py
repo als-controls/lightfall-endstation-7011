@@ -17,6 +17,7 @@ from lightfall_endstation_7011.exchange.vision_service import (
     GuardSpec,
     QueueGuard,
     VisionService,
+    camera_reading,
     check_guard,
     summary_line,
 )
@@ -364,3 +365,82 @@ def test_face_at_labels_exchange_angles():
     assert face_at(-178.5) == "B"
     assert face_at(-90.0) is None
     assert face_at(None) is None
+
+
+# --- zoom: dock angle and re-taught reference (2026-12-21) ----------------------------
+
+
+def _pose_with_period(period_px):
+    from dataclasses import replace as _replace
+
+    from lightfall_endstation_7011.exchange.vision import llcam
+    from .test_llcam import frame
+    pose = llcam.camera_pose(frame("c_park"))
+    g = llcam.GEOMETRY
+    return _replace(pose, notch=llcam.NotchPeriod(period_px, 0.9),
+                    zoom=period_px / g.notch_period_ref_px,
+                    px_per_mm_dock=period_px / g.hole_pitch_mm)
+
+
+def test_zoom_angle_factor_follows_the_dock_angle():
+    from lightfall_endstation_7011.exchange.vision import llcam
+    f, d, ex = llcam.zoom_angle_factor(-268.06)
+    assert f == pytest.approx(1.0) and d == pytest.approx(0.0) and not ex
+    f, d, ex = llcam.zoom_angle_factor(-272.7)
+    assert d == pytest.approx(-4.64, abs=1e-6) and f < 1.0 and not ex
+    assert 250.52 * f == pytest.approx(250.52 - 0.0999 * 4.64, abs=1e-3)
+    assert llcam.zoom_angle_factor(-275.0)[2] is True          # extrapolated
+    assert llcam.zoom_angle_factor(-178.06) == (1.0, None, False)  # face B: no notches
+    assert llcam.zoom_angle_factor(None) == (1.0, None, False)
+
+
+def test_overtravel_angle_alone_no_longer_reads_as_a_moved_camera():
+    """2026-12-21: the sweep overtravel to -272.70 read zoom -0.42 % raw with the camera
+    knocked -0.15 % earlier; the dock angle accounted for about -0.2 % of it."""
+    # Unknocked camera at the overtravel angle: 250.06 px, -0.18 % raw.
+    pose = _pose_with_period(250.06)
+    old = camera_reading(pose)
+    assert old["zoom_raw"] == pytest.approx(250.06 / 250.5, abs=1e-5)
+    new = camera_reading(pose, ll_rot=-272.70)
+    assert abs(new["zoom"] - 1.0) < 0.001 and new["ok"] is True
+    assert new["zoom_angle_delta_deg"] == pytest.approx(-4.64, abs=1e-3)
+
+
+def test_zoom_ref_replaces_the_calibration_for_the_moved_camera_check():
+    # The knocked camera: -0.22 % vs calibration at the pass angle (249.95 px), and
+    # 249.49 px at the overtravel angle (-0.42 % raw).
+    ref = {"notch_period_px": 249.95}
+    at_pass = camera_reading(_pose_with_period(249.95), ll_rot=-268.06, zoom_ref=ref)
+    assert at_pass["zoom"] == pytest.approx(1.0) and at_pass["zoom_ref"] == "taught"
+    assert at_pass["zoom_vs_calibration"] == pytest.approx(249.95 / 250.5, abs=1e-5)
+    over = camera_reading(_pose_with_period(249.49), ll_rot=-272.70, zoom_ref=ref)
+    assert over["ok"] is True and abs(over["zoom"] - 1.0) < 0.001
+    # Knocked again by 0.5 %: trips against the taught reference.
+    moved = camera_reading(_pose_with_period(249.95 * 1.005), ll_rot=-268.06, zoom_ref=ref)
+    assert moved["ok"] is False and "taught zoom reference" in moved["problems"][0]
+    # Within the taught reference but far from the calibration: the windows may not fit.
+    far = camera_reading(_pose_with_period(250.5 * 0.985),
+                         ll_rot=-268.06, zoom_ref={"notch_period_px": 250.5 * 0.986})
+    assert far["ok"] is False and "vs calibration" in far["problems"][0]
+
+
+def test_teach_zoom_ref_needs_a_parked_grabber_near_face_a_and_persists(tmp_path):
+    from .test_llcam import _warp, frame
+    good = frame("c_park")
+    small = _warp(good, scale=0.998)
+    svc = VisionService(ArrayCamera(small, small, small), tmp_path, preparer=lambda a: a)
+    with pytest.raises(ValueError, match="parked"):
+        svc.teach_zoom_ref(replace(_state("c_park"),
+                                   positions={**_state("c_park").positions, "grabber_z": 10.0}))
+    with pytest.raises(ValueError, match="pass angle"):
+        svc.teach_zoom_ref(replace(_state("c_park"),
+                                   positions={**_state("c_park").positions, "ll_rot": -178.06}))
+    before = svc.observe(_state("c_park"))
+    assert before["camera"]["zoom_ref"] == "calibration"
+    taught = svc.teach_zoom_ref(_state("c_park"), note="camera knocked")
+    assert taught["zoom_vs_calibration"] == pytest.approx(0.998, abs=0.001)
+    after = svc.observe(_state("c_park"))
+    assert after["camera"]["zoom_ref"] == "taught"
+    assert after["camera"]["zoom"] == pytest.approx(1.0, abs=2e-4)
+    reloaded = VisionService(ArrayCamera(), tmp_path, preparer=lambda a: a)
+    assert reloaded.store.zoom_ref["notch_period_px"] == taught["notch_period_px"]

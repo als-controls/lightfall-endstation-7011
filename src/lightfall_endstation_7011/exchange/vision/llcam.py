@@ -125,6 +125,19 @@ class LLCamGeometry:
     notch_period_ref_px: float = 250.5   # mean of 2026-12-17/18 frames (250.1-250.6)
     hole_pitch_mm: float = 12.60
     max_zoom_change: float = 0.003       # 0.3 % (0.75 px of the notch period)
+    # The notch period also depends on ll_rot: the lower face turns relative to the line of
+    # sight, so the notches look closer together away from the pass angle. Fit on 156 frames
+    # of 2026-12-17/18/21 (before the 2026-12-21 knock), ll_rot -272.7 .. -265.0: +0.0999
+    # px/deg about -268.06 (250.52 px there), 0.17 px rms either side of the line. So
+    # zoom = period / (ref * (1 + k * (ll_rot - pivot))). Beyond zoom_angle_range_deg
+    # of the pivot it is extrapolated (flagged).
+    zoom_angle_coeff_per_deg: float = 0.0999 / 250.52
+    zoom_angle_pivot_deg: float = -268.06
+    zoom_angle_range_deg: tuple[float, float] = (-5.0, 3.5)
+    # With a zoom reference re-taught after a camera change, the run-time check compares
+    # against that reference (max_zoom_change); this looser limit vs the 2026-12-17
+    # calibration still says when the fixed windows may no longer fit.
+    max_zoom_vs_calibration: float = 0.01
     max_roll_change_deg: float = 0.05    # ≈0.4 px across the dock band
 
     # Camera offset (2026-12-21): the lower-left bore rim and the fixed strut left of
@@ -524,6 +537,21 @@ class CameraPose:
         if self.zoom is None:
             return None
         return abs(self.zoom - 1.0) <= GEOMETRY.max_zoom_change
+
+
+def zoom_angle_factor(ll_rot: float | None,
+                      g: LLCamGeometry = GEOMETRY) -> tuple[float, float | None, bool]:
+    """``(factor, delta_deg, extrapolated)``: how much the notch period at ``ll_rot`` is
+    expected to differ from the one at the pivot angle (face A pass angle) with the
+    camera unchanged. ``factor`` 1.0 and ``delta_deg`` None when ll_rot is unknown or not
+    near face A (the notches are only measured there)."""
+    if ll_rot is None:
+        return 1.0, None, False
+    d = (ll_rot - g.zoom_angle_pivot_deg + 180.0) % 360.0 - 180.0
+    if abs(d) > 20.0:
+        return 1.0, None, False
+    lo, hi = g.zoom_angle_range_deg
+    return 1.0 + g.zoom_angle_coeff_per_deg * d, d, not (lo <= d <= hi)
 
 
 def camera_pose(img: np.ndarray, g: LLCamGeometry = GEOMETRY) -> CameraPose:

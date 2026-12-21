@@ -158,7 +158,7 @@ class CommissioningSession:
     async def observe(self, label: str = "observe", set_baseline: bool = False,
                       teach_template: str | None = None,
                       teach_rotation_ref: str | None = None,
-                      note: str = "") -> dict[str, Any]:
+                      note: str = "", teach_zoom_ref: bool = False) -> dict[str, Any]:
         """Grab a cam-LL frame and measure; optionally teach a baseline, a hole template
         or a rotation reference (per face and hole, e.g. ``face_a.hole2``; ``note`` says
         what was in the hole and how the angle was approached)."""
@@ -178,6 +178,9 @@ class CommissioningSession:
                 out["rotation_ref"] = await self._run(self.vision.teach_rotation_ref,
                                                       teach_rotation_ref, state, note)
                 self.journal.write("vision_rotation_ref", **out["rotation_ref"])
+            if teach_zoom_ref:
+                out["zoom_ref"] = await self._run(self.vision.teach_zoom_ref, state, note)
+                self.journal.write("vision_zoom_ref", **out["zoom_ref"])
             out["observation"] = await self._run(
                 self.vision.observe, state, label, state.flags.get("gripper_open_cmd"))
             return out

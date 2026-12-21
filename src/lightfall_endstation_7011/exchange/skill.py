@@ -345,7 +345,11 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "reference within 1 mm of the current LL Z, observations made with the grabber "
             "parked include `rotation` (edge dy_px vs that reference, est_offset_deg, "
             "suggest_ll_rot; provisional calibration); farther away the reading is flagged "
-            "ref_ll_z_mismatch and gives no estimate. No hardware moves."
+            "ref_ll_z_mismatch and gives no estimate. teach_zoom_ref: after the camera was "
+            "moved (knocked, re-aimed), make this frame's notch period (corrected for the "
+            "dock angle) the zoom reference the camera-moved check compares with; grabber "
+            "parked, dock over the axis near face A's pass angle; say why in `note`. "
+            "No hardware moves."
         ),
         input_schema={
             "type": "object",
@@ -354,9 +358,10 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
                 "set_baseline": {"type": "boolean"},
                 "teach_template": {"type": "string"},
                 "teach_rotation_ref": {"type": "string"},
+                "teach_zoom_ref": {"type": "boolean"},
                 "note": {"type": "string",
                          "description": "with teach_rotation_ref: conditions (hole load, "
-                                        "approach)"},
+                                        "approach); with teach_zoom_ref: why"},
             },
         },
     )
@@ -365,7 +370,8 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             return result(await get_session().observe(
                 str(args.get("label") or "observe"), bool(args.get("set_baseline")),
                 args.get("teach_template") or None,
-                args.get("teach_rotation_ref") or None, str(args.get("note") or "")))
+                args.get("teach_rotation_ref") or None, str(args.get("note") or ""),
+                bool(args.get("teach_zoom_ref"))))
         except Exception as exc:  # noqa: BLE001
             return error(f"observe failed: {exc}")
 
