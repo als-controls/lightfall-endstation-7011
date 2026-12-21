@@ -712,34 +712,70 @@ def deflection_growth(prev: float, new: float) -> float:
     return abs(new)
 
 
-def check_guard(obs: dict[str, Any] | None, spec: GuardSpec,
-                previous: dict[str, Any] | None = None) -> str | None:
+# What tripped a guard, for callers that act differently on each (supervised runs trip the
+# emergency stop on some and only pause on others):
+#   camera_unavailable  no observation could be made
+#   camera_moved        the camera itself moved: zoom changed, or the fixed chamber region
+#                       shifted / exposure changed (deflection check invalid)
+#   camera_roll         only the roll check failed. The roll is read from the dock edge,
+#                       so the dock turning within the ll_rot backlash also trips it
+#                       (2026-12-18, twice, with the camera untouched)
+#   deflection_total    |deflection| beyond max_deflection_mm
+#   deflection_step     the dock moved further from its baseline than
+#                       max_deflection_step_mm in one step (new contact or a snag)
+#   grabber_error       image vs readback grabber height
+#   reached             a stop_when condition: the normal end of a queue
+GUARD_KINDS = ("camera_unavailable", "camera_moved", "camera_roll", "deflection_total",
+               "deflection_step", "grabber_error", "reached")
+
+
+def _camera_moved(cam: dict[str, Any]) -> bool:
+    """Pose problems beyond the roll check, the only one the dock itself can fake."""
+    return any(not str(p).startswith("roll") for p in cam.get("problems", []))
+
+
+def classify_guard(obs: dict[str, Any] | None, spec: GuardSpec,
+                   previous: dict[str, Any] | None = None) -> tuple[str | None, str | None]:
+    """``(kind, message)`` of the first guard condition that trips, or ``(None, None)``.
+
+    ``kind`` is one of :data:`GUARD_KINDS`; :func:`check_guard` returns the message."""
     if obs is None or "error" in obs:
         why = (obs or {}).get("error", "no observation")
-        return f"camera unavailable: {why}" if spec.require_camera else None
+        if spec.require_camera:
+            return "camera_unavailable", f"camera unavailable: {why}"
+        return None, None
     dock = obs.get("dock", {})
     d = dock.get("deflection_mm")
     cam = obs.get("camera") or {}
     if cam.get("ok") is False and spec.require_camera:
-        return "camera pose changed: " + "; ".join(cam.get("problems", []))
+        kind = "camera_moved" if _camera_moved(cam) else "camera_roll"
+        return kind, "camera pose changed: " + "; ".join(cam.get("problems", []))
     if d is not None and dock.get("camera_ok") is False and spec.require_camera:
-        return "camera check failed (moved or exposure changed); deflection not trustworthy"
+        return ("camera_moved",
+                "camera check failed (moved or exposure changed); deflection not trustworthy")
     if d is not None and spec.max_deflection_mm is not None and abs(d) > spec.max_deflection_mm:
-        return f"dock deflection {d:+.3f} mm beyond ±{spec.max_deflection_mm} mm"
+        return ("deflection_total",
+                f"dock deflection {d:+.3f} mm beyond ±{spec.max_deflection_mm} mm")
     prev_d = (previous or {}).get("dock", {}).get("deflection_mm")
     if (d is not None and prev_d is not None and spec.max_deflection_step_mm is not None
             and deflection_growth(prev_d, d) > spec.max_deflection_step_mm):
-        return (f"dock deflection changed {d - prev_d:+.3f} mm in one step, "
+        return ("deflection_step",
+                f"dock deflection changed {d - prev_d:+.3f} mm in one step, "
                 f"{deflection_growth(prev_d, d):.3f} mm further from its baseline "
                 f"(new contact or snag; limit {spec.max_deflection_step_mm} mm)")
     err = obs.get("grabber", {}).get("error_mm")
     if err is not None and spec.max_grabber_error_mm is not None \
             and abs(err) > spec.max_grabber_error_mm:
-        return f"grabber is {err:+.2f} mm from its readback in the image"
+        return "grabber_error", f"grabber is {err:+.2f} mm from its readback in the image"
     for name in spec.stop_when:
         if STOP_CONDITIONS[name](obs):
-            return f"reached: {name}"
-    return None
+            return "reached", f"reached: {name}"
+    return None, None
+
+
+def check_guard(obs: dict[str, Any] | None, spec: GuardSpec,
+                previous: dict[str, Any] | None = None) -> str | None:
+    return classify_guard(obs, spec, previous)[1]
 
 
 def _jsonable(v: Any) -> Any:
@@ -760,6 +796,7 @@ class QueueGuard:
     def __init__(self, spec: GuardSpec) -> None:
         self.spec = spec
         self.previous: dict[str, Any] | None = None
+        self.last_kind: str | None = None  # GUARD_KINDS entry of the last trip, or None
 
     def prime(self, obs: dict[str, Any] | None) -> None:
         if obs is not None and "error" not in obs:
@@ -767,6 +804,6 @@ class QueueGuard:
 
     async def __call__(self, record: dict[str, Any]) -> str | None:
         obs = record.get("vision")
-        reason = check_guard(obs, self.spec, self.previous)
+        self.last_kind, reason = classify_guard(obs, self.spec, self.previous)
         self.prime(obs)
         return reason

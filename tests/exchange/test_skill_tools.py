@@ -23,9 +23,10 @@ class _Session:
         self.calls.append((step, action, rationale))
         return {"decision": "approved"}
 
-    async def propose_sequence(self, items, guard=None, batch=False):
+    async def propose_sequence(self, items, guard=None, batch=False, supervised=False):
         self.calls.append(("sequence", items))
         self.batch = batch
+        self.supervised = supervised
         return {"total": len(items), "completed": len(items), "results": []}
 
     async def teach(self, step, key, value, note):
@@ -56,15 +57,17 @@ def test_tool_names():
         "exchange_preflight", "exchange_status", "exchange_procedure", "exchange_propose_move",
         "exchange_propose_sequence", "exchange_propose_command", "exchange_observe",
         "exchange_teach", "exchange_remark", "exchange_trust_report", "exchange_rotation_sweep",
-        "exchange_emergency_stop",
+        "exchange_emergency_stop", "exchange_supervised_start", "exchange_supervised_resume",
+        "exchange_supervised_end",
     }
 
 
 def test_rotation_sweep_tool_passes_its_arguments():
     s = _Session()
 
-    async def rotation_sweep(*args):
+    async def rotation_sweep(*args, supervised=False):
         s.calls.append(("sweep", *args))
+        s.supervised = supervised
         return {"table": []}
 
     s.rotation_sweep = rotation_sweep
@@ -195,3 +198,28 @@ def test_emergency_stop_tool_trips_but_cannot_reset():
     assert s.estop.tripped and stopped == [1]
     assert s.estop.state().source == "agent" and "dock lifted" in str(out)
     assert not any("reset" in name for name in _tools(s))
+
+
+def test_sequence_approval_supervised_is_passed_through():
+    s = _Session()
+    out = asyncio.run(_tools(s)["exchange_propose_sequence"].handler({
+        "step": "clear_dock", "approval": "supervised",
+        "actions": [{"axis": "ll_z", "target": 100.0, "rationale": "out"}],
+    }))
+    assert not out["is_error"] and s.supervised is True and s.batch is False
+
+
+def test_rotation_sweep_tool_passes_supervised():
+    s = _Session()
+
+    async def rotation_sweep(*args, supervised=False):
+        s.supervised = supervised
+        return {"table": []}
+
+    s.rotation_sweep = rotation_sweep
+    out = asyncio.run(_tools(s)["exchange_rotation_sweep"].handler(
+        {"step": "check_rotation", "start": -270.2, "stop": -267.7, "approval": "supervised"}))
+    assert not out["is_error"] and s.supervised is True
+    out = asyncio.run(_tools(s)["exchange_rotation_sweep"].handler(
+        {"step": "check_rotation", "start": -270.2, "stop": -267.7, "approval": "nope"}))
+    assert out["is_error"]

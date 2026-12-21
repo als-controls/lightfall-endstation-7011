@@ -13,7 +13,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from lightfall_endstation_7011.exchange.approval import ApprovalRequest, Approver
+from lightfall_endstation_7011.exchange import supervised as sup
+from lightfall_endstation_7011.exchange.approval import ApprovalRequest, ApprovalResult, Approver
 from lightfall_endstation_7011.exchange.config import (
     CHAMBER_HINTS,
     FACE_EXCHANGE_ANGLES,
@@ -35,7 +36,12 @@ from lightfall_endstation_7011.exchange.interlocks import (
 from lightfall_endstation_7011.exchange.journal import Journal, trust_report
 from lightfall_endstation_7011.exchange.preflight import PreflightResult, evaluate
 from lightfall_endstation_7011.exchange.procedure import PROCEDURES, get_step
-from lightfall_endstation_7011.exchange.vision_service import summary_line
+from lightfall_endstation_7011.exchange.vision_service import (
+    GuardSpec,
+    QueueGuard,
+    classify_guard,
+    summary_line,
+)
 
 Blocking = Callable[..., Awaitable[Any]]
 # After each executed queue item: return a reason to stop the queue, or None to go on.
@@ -102,9 +108,17 @@ class CommissioningSession:
         # a running queue/sweep ends at its next action. Trips and resets are journaled.
         self.estop = estop or ESTOP
         self.estop.add_listener(self._on_estop)
+        # Supervised run (one operator approval for a whole task), see supervised.py.
+        self.supervised: sup.SupervisedRun | None = None
 
     def _on_estop(self, state: EStopState, event: str) -> None:
         self.journal.write("estop", event=event, **state.as_dict())
+        run = self.supervised
+        if event == "trip" and run is not None and run.state == sup.ACTIVE:
+            kind = sup.ESTOP if state.source == "supervised" else sup.PAUSE
+            run.pause(f"emergency stop ({state.source or 'unknown'}): {state.reason}", kind)
+            self.journal.write("supervised", event="paused", run_id=run.id,
+                               reason=run.pause_reason, estop=True)
 
     # --- read-only --------------------------------------------------------------------
 
@@ -124,6 +138,7 @@ class CommissioningSession:
             "face_exchange_angles": FACE_EXCHANGE_ANGLES,
             "chamber_hints": CHAMBER_HINTS,
             "emergency_stop": self.estop.state().as_dict(),
+            "supervised": self.supervised.as_dict() if self.supervised else None,
             "notes": [
                 "gripper_open_cmd is the COMMANDED state, not a sensor",
                 "grabber park is the lower stop (about 4.02 mm since 2026-12-17); grabber_parked "
@@ -206,7 +221,8 @@ class CommissioningSession:
             return await self._propose(step, action, rationale)
 
     async def propose_sequence(
-        self, items: list[SequenceItem], guard: Guard | None = None, batch: bool = False
+        self, items: list[SequenceItem], guard: Guard | None = None, batch: bool = False,
+        supervised: bool = False,
     ) -> dict[str, Any]:
         """Run a queue of actions.
 
@@ -220,6 +236,13 @@ class CommissioningSession:
         every item is still interlock-checked on fresh readings right before it runs,
         read back, observed by the camera and guarded.
 
+        ``supervised=True``: inside an active supervised run (:meth:`start_supervised`),
+        no dialogs at all; motor moves in ``config.supervised_steps`` only. Each item is
+        still interlock-checked, read back, observed and guarded (a default camera guard
+        when none is given), and journaled as it runs. A missed readback, a deflection
+        step trip or a moved camera trips the emergency stop; any other problem pauses
+        the run (see supervised.py).
+
         Either way the queue stops at the first item that is refused, rejected, times
         out, fails, misses its target or is marked not as expected, or when ``guard``
         (e.g. a camera check) returns a reason. Nothing else can act on the exchanger
@@ -229,6 +252,12 @@ class CommissioningSession:
             raise ValueError("empty sequence")
         if len(items) > MAX_SEQUENCE:
             raise ValueError(f"at most {MAX_SEQUENCE} actions per sequence")
+        if supervised:
+            if batch:
+                raise ValueError("choose one approval mode")
+            self._check_supervised_queue(items)
+            if guard is None and self.vision is not None:
+                guard = QueueGuard(GuardSpec())
         if batch:
             allowed = self.config.batch_approval_steps
             bad = sorted({it.step for it in items} - allowed)
@@ -245,7 +274,9 @@ class CommissioningSession:
             if prime is not None:  # a "before" observation, so step 1 is checked too
                 prime(await self._observe_after("sequence_start",
                                                 await self._run(self.io.snapshot)))
-            if batch:
+            if supervised:
+                reason = await self._run_supervised(items, guard, results)
+            elif batch:
                 reason = await self._run_batch(items, guard, results)
             else:
                 for i, item in enumerate(items):
@@ -261,14 +292,230 @@ class CommissioningSession:
                         break
         summary = {
             "total": len(items),
-            "approval": "per_step" if batch else "per_action",
-            "completed": sum(1 for r in results if stop_reason(r) is None),
+            "approval": "supervised" if supervised else ("per_step" if batch else "per_action"),
+            "completed": sum(1 for r in results
+                             if stop_reason(r, need_outcome=not supervised) is None),
             "stopped_at": (len(results) if reason else None),
             "stop_reason": reason,
         }
+        if supervised and self.supervised is not None:
+            summary["supervised"] = self.supervised.as_dict()
         self.journal.write("sequence", **summary,
                            actions=[{"step": it.step, **_describe(it.action)} for it in items])
         return {**summary, "results": results}
+
+    # --- supervised runs ----------------------------------------------------------------
+
+    async def start_supervised(self, task: str,
+                               max_minutes: float | None = None) -> dict[str, Any]:
+        """Ask the operator ONCE to approve a supervised run for ``task``."""
+        async with self._lock:
+            run = self.supervised
+            if run is not None and run.state != sup.ENDED:
+                raise ValueError(f"a supervised run is already {run.state} ({run.task!r}); "
+                                 "end it first")
+            refusal = None
+            if self.estop.tripped:
+                refusal = self.estop.state().message()
+            elif self.preflight_result is None or not self.preflight_result.passed:
+                refusal = "the pre-run check has not passed this session; run exchange_preflight"
+            elif self.vision is None:
+                refusal = "a supervised run needs the Load Lock Cam"
+            if refusal:
+                return {"decision": "refused", "violations": [refusal]}
+            limit = self.config.supervised_max_minutes
+            minutes = min(float(max_minutes), limit) if max_minutes else limit
+            estop_on = ", ".join(sorted(self.config.supervised_estop_guard_kinds))
+            lines = (
+                f"Task: {task}",
+                "Motor queues and parked rotation sweeps in the LL steps run without "
+                "approval or verdict dialogs, for at most "
+                f"{minutes:g} min. Gripper and gate commands still need you.",
+                "Every move is still checked against the interlocks on fresh readings, "
+                "read back, observed by the camera and guarded.",
+                f"EMERGENCY STOP, automatically: a readback that misses its target; guard "
+                f"trips: {estop_on}.",
+                "PAUSE (you approve a resume): anything else that stops a queue, a sweep "
+                f"more than {self.config.supervised_sweep_tolerance_deg:g} deg from the "
+                "proven angle, a gripper the camera does not see as the next step needs, "
+                "or any emergency stop.",
+                "Mandatory pause: after the grabber seats on a peg, for the grip.",
+                "One verdict for the whole run at the end.",
+            )
+            answer = await self.approver.ask(
+                ApprovalRequest(kind="move", title=f"Start a supervised run: {task}",
+                                step="supervised run", lines=lines),
+                self.config.approval_timeout_s)
+            entry = {"event": "start", "task": task, "max_minutes": minutes,
+                     "decision": answer.decision, "feedback": answer.feedback}
+            if not answer.approved:
+                self.journal.write("supervised", **entry)
+                return {"decision": answer.decision, "feedback": answer.feedback}
+            self.supervised = sup.SupervisedRun(task=task, max_minutes=minutes)
+            self.journal.write("supervised", run_id=self.supervised.id, **entry)
+            return {"decision": "approved", "feedback": answer.feedback,
+                    "run": self.supervised.as_dict()}
+
+    async def resume_supervised(self, note: str = "") -> dict[str, Any]:
+        """Ask the operator to resume a paused run (also the grip confirmation)."""
+        async with self._lock:
+            run = self.supervised
+            if run is None or run.state != sup.PAUSED:
+                raise ValueError("no paused supervised run")
+            if self.estop.tripped:
+                return {"decision": "refused", "violations": [self.estop.state().message()]}
+            if run.expired:
+                return {"decision": "refused", "violations": [
+                    f"the run's {run.max_minutes:g} min are up: end it and start a new one"]}
+            lines = [f"Task: {run.task}", f"Paused: {run.pause_reason}"]
+            if run.awaiting_grip:
+                lines.append("Resume only if the gripper is CLOSED on the peg.")
+            if note:
+                lines.append(f"Agent: {note}")
+            answer = await self.approver.ask(
+                ApprovalRequest(kind="move", title="Resume the supervised run?",
+                                step="supervised run", lines=tuple(lines)),
+                self.config.approval_timeout_s)
+            self.journal.write("supervised", event="resume", run_id=run.id,
+                               decision=answer.decision, feedback=answer.feedback,
+                               paused_for=run.pause_reason, awaiting_grip=run.awaiting_grip)
+            if answer.approved:
+                run.state = sup.ACTIVE
+                run.pause_reason = ""
+                run.awaiting_grip = False
+            return {"decision": answer.decision, "feedback": answer.feedback,
+                    "run": run.as_dict()}
+
+    async def end_supervised(self, summary: str = "") -> dict[str, Any]:
+        """End the run with ONE operator verdict, applied to every move in it."""
+        async with self._lock:
+            run = self.supervised
+            if run is None or run.state == sup.ENDED:
+                raise ValueError("no supervised run to end")
+            info = run.as_dict()
+            lines = [f"Task: {run.task}",
+                     f"{run.moves} moves, {len(run.pauses)} pauses, {len(run.estops)} "
+                     f"emergency stops, {info['minutes']:g} min"]
+            if summary:
+                lines.append(summary)
+            answer = await self.approver.ask(
+                ApprovalRequest(kind="outcome", title="Did the supervised run go as expected?",
+                                step="supervised run", lines=tuple(lines)),
+                self.config.approval_timeout_s)
+            run.state = sup.ENDED
+            self.journal.write("supervised_verdict", run_id=run.id, task=run.task,
+                               decision=answer.decision, feedback=answer.feedback,
+                               summary=summary, run=run.as_dict())
+            return {"decision": answer.decision, "feedback": answer.feedback,
+                    "run": run.as_dict()}
+
+    def _check_supervised_queue(self, items: list[SequenceItem]) -> None:
+        run = self.supervised
+        if run is None or run.state == sup.ENDED:
+            raise ValueError("no supervised run: start one with exchange_supervised_start")
+        if run.state == sup.PAUSED:
+            raise ValueError(f"the supervised run is paused ({run.pause_reason}); the operator "
+                             "must approve a resume first")
+        if run.expired:
+            run.pause(f"the run's {run.max_minutes:g} min are up")
+            raise ValueError("the supervised run's time is up: end it and start a new one")
+        bad = sorted({it.step for it in items} - self.config.supervised_steps)
+        if bad:
+            raise ValueError(f"supervised queues are for {sorted(self.config.supervised_steps)}; "
+                             f"not for {bad}")
+        if any(not isinstance(it.action, AxisMove) for it in items):
+            raise ValueError("supervised queues are for motor moves only (EPS commands need "
+                             "their own approval)")
+
+    def _supervised_pause(self, reason: str) -> None:
+        run = self.supervised
+        if run is not None and run.state == sup.ACTIVE:
+            run.pause(reason)
+            self.journal.write("supervised", event="paused", run_id=run.id, reason=reason)
+
+    def _supervised_trip(self, reason: str) -> None:
+        """Emergency stop from a supervised run (the listener pauses the run)."""
+        self.estop.trip(f"supervised run: {reason}", source="supervised")
+
+    async def _supervised_preconditions(self, item: SequenceItem) -> str | None:
+        run = self.supervised
+        if item.step == "extract" and run is not None and run.awaiting_grip:
+            return "the grip has not been confirmed: the operator resumes the run after the grip"
+        need = {"extract": "closed", "ret_retract": "open"}.get(item.step)
+        if need is None or self.vision is None:
+            return None
+        state = await self._run(self.io.snapshot)
+        z = state.positions.get("grabber_z")
+        if z is None or z < self.config.gripper_visible_mm:
+            return None
+        obs = await self._observe_after(f"supervised_{item.step}_gripper_check", state)
+        seen = ((obs or {}).get("gripper") or {}).get("state")
+        if seen != need:
+            return (f"{item.step} needs the gripper {need}; the camera sees "
+                    f"{seen or 'no gripper state'}")
+        return None
+
+    async def _run_supervised(self, items: list[SequenceItem], guard: Guard | None,
+                              results: list[dict[str, Any]]) -> str | None:
+        """No dialogs; per-item interlocks/readback/camera/guard; trips or pauses in code."""
+        run = self.supervised
+        n = len(items)
+        for i, item in enumerate(items):  # step-level refusals before anything moves
+            record = self._new_record(item.step, item.action, item.rationale, f"{i + 1}/{n}")
+            if self._gate(record, item.step, item.action) is None:
+                results.append(record)
+                reason = stop_reason(record)
+                self._supervised_pause(reason)
+                return f"supervised run paused: {reason}"
+        problem = await self._supervised_preconditions(items[0])
+        if problem:
+            self._supervised_pause(problem)
+            return f"supervised run paused: {problem}"
+
+        reason: str | None = None
+        for i, item in enumerate(items):
+            if run.state != sup.ACTIVE:  # paused by an emergency stop mid-queue
+                return f"supervised run paused: {run.pause_reason}"
+            record = self._new_record(item.step, item.action, item.rationale, f"{i + 1}/{n}")
+            record.update(approval="supervised", run_id=run.id)
+            state = await self._run(self.io.snapshot)
+            verdict = check(item.action, state, self.config)
+            record["before"] = _positions(state)
+            record["warnings"] = list(verdict.warnings)
+            if not verdict.allowed:
+                record["decision"] = "refused"
+                record["violations"] = list(verdict.violations)
+            else:
+                record["decision"] = "approved"
+                await self._execute(record, item.step, item.action)
+                run.moves += 1
+            guard_kind = guard_reason = None
+            if (guard is not None and record["decision"] == "approved"
+                    and not record.get("error") and not record.get("estop")):
+                guard_reason = await guard(record)
+                guard_kind = getattr(guard, "last_kind", None)
+                if guard_reason and guard_kind is None:  # a guard without kinds: pause
+                    guard_kind = "unclassified"
+            self.journal.write("move", **record)
+            results.append(record)
+            kind, why = sup.classify(record, guard_kind, guard_reason,
+                                     self.config.supervised_estop_guard_kinds)
+            if kind == sup.ESTOP:
+                self._supervised_trip(why)
+                return f"EMERGENCY STOP (supervised run): {why}"
+            if kind == sup.PAUSE:
+                self._supervised_pause(why)
+                return f"supervised run paused: {why}"
+            if kind == sup.REACHED:
+                reason = why
+                if item.step == "approach" and why == "reached: seated":
+                    run.awaiting_grip = True
+                    self._supervised_pause(
+                        "grip: the grabber is seated on the peg. Close the gripper (by hand, "
+                        "or exchange_propose_command), then the operator resumes the run")
+                    reason = "reached: seated; supervised run paused for the grip"
+                break
+        return reason
 
     async def _run_batch(self, items: list[SequenceItem], guard: Guard | None,
                          results: list[dict[str, Any]]) -> str | None:
@@ -544,7 +791,8 @@ class CommissioningSession:
                              step_deg: float = 0.5,
                              overtravel_deg: float = LL_ROT_MIN_OVERTRAVEL_DEG,
                              target_dy_px: float = 0.0, rationale: str = "",
-                             finish_at: float | str | None = None) -> dict[str, Any]:
+                             finish_at: float | str | None = None,
+                             supervised: bool = False) -> dict[str, Any]:
         """Parked ll_rot calibration sweep with ONE approval and ONE verdict.
 
         Ron, 2026-12-17: the dock edge reading depends on the direction ll_rot last moved
@@ -561,6 +809,12 @@ class CommissioningSession:
         it lies behind the last point (2026-12-18: a 0.5 deg overtravel was smaller than
         the ~1.2 deg ll_rot backlash and left the dock 0.6 deg short), and reports the
         reading there (``finish``).
+
+        ``supervised=True``: inside an active supervised run, no dialogs. A missed readback
+        or a moved camera trips the emergency stop; a refusal, no camera, the dock off
+        the axis or the roll check alone pause the run, and so does a finish angle the
+        sweep does not confirm (crossing more than ``supervised_sweep_tolerance_deg``
+        away, or none).
         """
         if step not in self.config.sweep_steps:
             raise ValueError(f"rotation sweeps are for {sorted(self.config.sweep_steps)}")
@@ -586,6 +840,17 @@ class CommissioningSession:
                              "sweep (larger step_deg or a narrower range)")
         side = "negative" if direction > 0 else "positive"
         finish_over = max(overtravel_deg, LL_ROT_MIN_OVERTRAVEL_DEG)
+        run = None
+        if supervised:
+            run = self.supervised
+            if run is None or run.state != sup.ACTIVE:
+                raise ValueError("no active supervised run" + (
+                    f" (paused: {run.pause_reason})" if run and run.state == sup.PAUSED else ""))
+            if run.expired:
+                run.pause(f"the run's {run.max_minutes:g} min are up")
+                raise ValueError("the supervised run's time is up: end it and start a new one")
+        camera_spec = GuardSpec(max_deflection_mm=None, max_deflection_step_mm=None,
+                                max_grabber_error_mm=None)
 
         async with self._lock:
             first = AxisMove("ll_rot", targets[0][1])
@@ -601,6 +866,8 @@ class CommissioningSession:
                 gate_record.update(before=_positions(before), decision="refused",
                                    violations=violations, approval="sweep")
                 self.journal.write("move", **gate_record)
+                if supervised:
+                    self._supervised_pause("sweep refused: " + "; ".join(violations))
                 return {"decision": "refused", "violations": violations}
 
             lines = [
@@ -625,12 +892,15 @@ class CommissioningSession:
                 warnings.append(
                     f"overtravel {overtravel_deg:g}° is less than the ~{LL_ROT_BACKLASH_DEG:g}° "
                     "ll_rot backlash: the first point(s) may not be approached from one side")
-            answer = await self.approver.ask(
-                ApprovalRequest(kind="move", title=f"Rotation sweep: {len(targets)} moves "
-                                "(one approval)", step=f"{step_info.title} ({step})",
-                                lines=tuple(lines), expect=step_info.expect,
-                                warnings=tuple(warnings)),
-                self.config.approval_timeout_s)
+            if supervised:
+                answer = ApprovalResult("approved", "")
+            else:
+                answer = await self.approver.ask(
+                    ApprovalRequest(kind="move", title=f"Rotation sweep: {len(targets)} moves "
+                                    "(one approval)", step=f"{step_info.title} ({step})",
+                                    lines=tuple(lines), expect=step_info.expect,
+                                    warnings=tuple(warnings)),
+                    self.config.approval_timeout_s)
             if not answer.approved:
                 gate_record.update(before=_positions(before), decision=answer.decision,
                                    feedback=answer.feedback, approval="sweep")
@@ -641,12 +911,18 @@ class CommissioningSession:
             table: list[dict[str, Any]] = []
             reason: str | None = None
             total = len(targets) + n_finish
+            tripped = False  # supervised: the emergency stop was tripped by this sweep
 
             async def run_one(kind: str, target: float) -> str | None:
                 action = AxisMove("ll_rot", target)
+                nonlocal tripped
                 record = self._new_record(step, action, f"rotation sweep {kind}",
                                           f"{len(records) + 1}/{total}")
-                record["approval"] = "sweep"
+                record["approval"] = "supervised" if supervised else "sweep"
+                if run is not None:
+                    record["run_id"] = run.id
+                if run is not None and run.state != sup.ACTIVE:
+                    return f"supervised run paused: {run.pause_reason}"
                 state = await self._run(self.io.snapshot)
                 record["before"] = _positions(state)
                 problem = _not_parked(state, self.config)
@@ -660,9 +936,24 @@ class CommissioningSession:
                     if not records:
                         record["feedback"] = answer.feedback
                     await self._execute(record, step, action)
+                    if run is not None:
+                        run.moves += 1
                 records.append(record)
                 why = stop_reason(record, need_outcome=False)
                 obs = record.get("vision") or {}
+                if supervised:
+                    g_kind, g_why = (None, None)
+                    if record.get("decision") == "approved" and not record.get("error"):
+                        g_kind, g_why = classify_guard(obs if obs else None, camera_spec)
+                    s_kind, s_why = sup.classify(record, g_kind, g_why,
+                                                 self.config.supervised_estop_guard_kinds)
+                    if s_kind == sup.ESTOP:
+                        table.append(_sweep_row(kind, record, obs))
+                        self._supervised_trip(s_why)
+                        tripped = True
+                        return f"EMERGENCY STOP (supervised run): {s_why}"
+                    if s_kind == sup.PAUSE and why is None:
+                        why = s_why
                 if why is None and "error" in obs:
                     why = f"camera unavailable: {obs['error']}"
                 if why is None and not obs.get("dock", {}).get("over_axis"):
@@ -699,7 +990,18 @@ class CommissioningSession:
             executed = [r for r in records
                         if r.get("decision") == "approved" and not r.get("error")]
             outcome = None
-            if executed:
+            if supervised:
+                mismatch = None
+                if reason is None and isinstance(finish_at, (int, float)):
+                    mismatch = sup.sweep_mismatch(analysis.get("crossings", []),
+                                                  float(finish_at),
+                                                  self.config.supervised_sweep_tolerance_deg)
+                if reason and not tripped:
+                    self._supervised_pause(f"sweep stopped: {reason}")
+                elif mismatch:
+                    self._supervised_pause(mismatch)
+                    reason = f"supervised run paused: {mismatch}"
+            elif executed:
                 out_lines = [_fmt_row(r) for r in table]
                 if reason:
                     out_lines.append(f"Sweep STOPPED: {reason}")
@@ -725,10 +1027,14 @@ class CommissioningSession:
                 "step": step, "approach_from": side, "direction": direction,
                 "start": start, "stop": stop, "step_deg": step_deg,
                 "overtravel_deg": overtravel_deg, "target_dy_px": target_dy_px,
-                "completed": sum(1 for r in records if stop_reason(r) is None),
+                "completed": sum(1 for r in records
+                                 if stop_reason(r, need_outcome=not supervised) is None),
                 "total": total, "stop_reason": reason, "outcome": outcome,
                 "table": table, **analysis,
             }
+            if supervised and run is not None:
+                summary["approval"] = "supervised"
+                summary["supervised"] = run.as_dict()
             if finish is not None:
                 summary["finish"] = finish
             self.journal.write("rotation_sweep", **summary)

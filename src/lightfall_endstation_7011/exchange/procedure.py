@@ -118,8 +118,9 @@ LOAD_FROM_LL: tuple[Step, ...] = (
     Step(
         "approach", "ll", "Raise the grabber to the peg",
         "Bring the prongs around the flange without pushing the dock too far.",
-        ("grabber_rot to the sample's chamber orientation, chosen by the operator (set "
-         "while parked; it is carried unchanged to the chamber)",
+        ("grabber_rot: leave it where it is unless the operator asks for a change (Ron, "
+         "2026-12-18: assume the current rotation is fine; do not ask). Set it only while "
+         "parked; it is carried unchanged to the chamber",
          "grabber_z -> 23 mm (fast)",
          "grabber_z up in ≤2 mm steps as a guarded queue with stop_when seated; the seat "
          "is where the camera says seated, NOT a fixed height (30.35 on 2026-12-17, 30.00 "

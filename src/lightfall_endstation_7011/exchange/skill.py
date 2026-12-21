@@ -153,7 +153,13 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "more. At most 20 actions. approval=\"per_step\": ONE approval dialog for the "
             "whole queue and ONE verdict at the end, only for motor moves in steps the "
             "operator promoted (every LL step since 2026-12-18; never EPS commands); "
-            "interlocks, readback, camera and guard still run on every move."
+            "interlocks, readback, camera and guard still run on every move. "
+            "approval=\"supervised\": inside an active supervised run "
+            "(exchange_supervised_start), no dialogs; motor moves only; a default camera "
+            "guard applies when none is given. A missed readback, a deflection step trip or "
+            "a moved camera trips the emergency stop; anything else that stops the queue "
+            "pauses the run (the operator approves a resume); seating in `approach` always "
+            "pauses for the grip."
         ),
         input_schema={
             "type": "object",
@@ -161,9 +167,11 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
                 "step": {"type": "string",
                          "description": "default procedure step id for every action"},
                 "approval": {
-                    "type": "string", "enum": ["per_action", "per_step"],
+                    "type": "string", "enum": ["per_action", "per_step", "supervised"],
                     "description": ("default per_action; per_step = one approval and one "
-                                    "verdict for the queue (promoted steps only)"),
+                                    "verdict for the queue (promoted steps only); "
+                                    "supervised = no dialogs, inside an active "
+                                    "supervised run"),
                 },
                 "actions": {
                     "type": "array",
@@ -219,10 +227,11 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             return error(f"bad sequence: {exc}")
         try:
             approval = str(args.get("approval") or "per_action")
-            if approval not in ("per_action", "per_step"):
+            if approval not in ("per_action", "per_step", "supervised"):
                 return error(f"bad sequence: unknown approval {approval!r}")
             return result(await session.propose_sequence(
-                items, guard=guard, batch=(approval == "per_step")))
+                items, guard=guard, batch=(approval == "per_step"),
+                supervised=(approval == "supervised")))
         except ValueError as exc:
             return error(f"bad sequence: {exc}")
         except Exception as exc:  # noqa: BLE001
@@ -243,7 +252,11 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             "finish_at (a readback, or \"crossing\") then goes there under the same "
             "approval, approached from the sweep's side with an overtravel of at least "
             "1.5 deg (the ll_rot backlash is ~1.2 deg), and reports the reading there "
-            "(finish). Without it the sweep ends at the last point. At most 20 moves."
+            "(finish). Without it the sweep ends at the last point. At most 20 moves. "
+            "approval=\"supervised\": inside an active supervised run, no dialogs; a "
+            "missed readback or a moved camera trips the emergency stop, other problems "
+            "pause the run, and so does a finish angle the sweep does not confirm (crossing "
+            "more than 1 deg away, or none)."
         ),
         input_schema={
             "type": "object",
@@ -265,18 +278,23 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
                                     "crossing of target_dy_px) to end the sweep at, "
                                     "approached from the sweep's side"),
                 },
+                "approval": {"type": "string", "enum": ["sweep", "supervised"],
+                             "description": "default sweep (one approval, one verdict)"},
             },
             "required": ["step", "start", "stop"],
         },
     )
     async def exchange_rotation_sweep(args: dict) -> dict[str, Any]:
         try:
+            approval = str(args.get("approval") or "sweep")
+            if approval not in ("sweep", "supervised"):
+                return error(f"bad sweep: unknown approval {approval!r}")
             return result(await get_session().rotation_sweep(
                 str(args["step"]), float(args["start"]), float(args["stop"]),
                 float(args.get("step_deg", 0.5)),
                 float(args.get("overtravel_deg", LL_ROT_MIN_OVERTRAVEL_DEG)),
                 float(args.get("target_dy_px", 0.0)), str(args.get("rationale", "")),
-                _finish_arg(args.get("finish_at"))))
+                _finish_arg(args.get("finish_at")), supervised=(approval == "supervised")))
         except ValueError as exc:
             return error(f"bad sweep: {exc}")
         except Exception as exc:  # noqa: BLE001
@@ -444,10 +462,73 @@ def build_tools(tool, get_session, result, error) -> list[Any]:
             pass
         return result(estop.trip(str(args.get("reason", "")), source="agent"))
 
+    @tool(
+        name="exchange_supervised_start",
+        description=(
+            "Ask the operator ONCE to approve a supervised run for a task (e.g. \"hole 4 -> "
+            "hole 1\"). While it is active, exchange_propose_sequence and "
+            "exchange_rotation_sweep with approval=\"supervised\" run without dialogs in "
+            "the LL steps; every move is still interlocked, read back, observed and guarded. "
+            "Refused while the emergency stop is latched, before the pre-run check passes, "
+            "or without the Load Lock Cam. Time-limited (max_minutes, default and cap 120)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "what the run will do"},
+                "max_minutes": {"type": "number"},
+            },
+            "required": ["task"],
+        },
+    )
+    async def exchange_supervised_start(args: dict) -> dict[str, Any]:
+        try:
+            return result(await get_session().start_supervised(
+                str(args["task"]), args.get("max_minutes")))
+        except ValueError as exc:
+            return error(f"cannot start: {exc}")
+
+    @tool(
+        name="exchange_supervised_resume",
+        description=(
+            "Ask the operator to resume a PAUSED supervised run (after the grip, or after "
+            "any pause; say in `note` what was checked or corrected). Refused while the "
+            "emergency stop is latched: the operator resets it on the panel first."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"note": {"type": "string"}},
+        },
+    )
+    async def exchange_supervised_resume(args: dict) -> dict[str, Any]:
+        try:
+            return result(await get_session().resume_supervised(str(args.get("note", ""))))
+        except ValueError as exc:
+            return error(f"cannot resume: {exc}")
+
+    @tool(
+        name="exchange_supervised_end",
+        description=(
+            "End the supervised run with ONE operator verdict for the whole run (applied to "
+            "every move in it in the trust report). Give a short `summary` of what ran, "
+            "pauses and corrections."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"summary": {"type": "string"}},
+        },
+    )
+    async def exchange_supervised_end(args: dict) -> dict[str, Any]:
+        try:
+            return result(await get_session().end_supervised(str(args.get("summary", ""))))
+        except ValueError as exc:
+            return error(f"cannot end: {exc}")
+
     return [exchange_preflight, exchange_status, exchange_procedure, exchange_propose_move,
             exchange_propose_sequence, exchange_rotation_sweep, exchange_propose_command,
             exchange_observe,
-            exchange_teach, exchange_remark, exchange_trust_report, exchange_emergency_stop]
+            exchange_teach, exchange_remark, exchange_trust_report, exchange_emergency_stop,
+            exchange_supervised_start, exchange_supervised_resume, exchange_supervised_end]
 
 
 AXIS_KEYS = ("ll_z", "ll_rot", "grabber_rot", "grabber_z", "theta")

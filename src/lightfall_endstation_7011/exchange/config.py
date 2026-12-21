@@ -237,6 +237,25 @@ BATCH_APPROVAL_STEPS: frozenset[str] = frozenset(
 SWEEP_STEPS: frozenset[str] = frozenset({"check_rotation", "ret_check_rotation"})
 
 
+# Supervised runs (2026-12-21, after the live emergency-stop test passed). The operator
+# approves a whole run once; inside it the agent's motor queues and rotation sweeps run
+# without approval or verdict dialogs, still interlocked, read back, observed and guarded.
+# Decisions (Ron, 2026-12-21):
+#   1a: trip the emergency stop when the camera itself moved (zoom, fixed chamber region),
+#       only pause on the roll check alone (the dock turning within the backlash fakes it);
+#   2:  pause only when a sweep's crossing is more than ~1 deg from the proven angle (the
+#       springy dock mount shifts the edge level ~1 px between sessions);
+#   3:  "just the grip": the only mandatory pause is after the grabber seats on a peg.
+# Agreed 2026-12-18 (Ron "agreeed"): trip the emergency stop on a deflection step trip and
+# on a readback that misses its target.
+SUPERVISED_STEPS: frozenset[str] = BATCH_APPROVAL_STEPS
+SUPERVISED_ESTOP_GUARD_KINDS: frozenset[str] = frozenset({"deflection_step", "camera_moved"})
+SUPERVISED_SWEEP_TOLERANCE_DEG = 1.0
+SUPERVISED_MAX_MINUTES = 120.0
+# The camera sees the gripper prongs from about this grabber height up (llcam).
+GRIPPER_VISIBLE_MM = 14.8
+
+
 @dataclass(frozen=True)
 class ExchangeConfig:
     axes: dict[str, Axis] = field(default_factory=lambda: dict(AXES))
@@ -251,6 +270,11 @@ class ExchangeConfig:
     manual_commands: frozenset[str] = frozenset()
     batch_approval_steps: frozenset[str] = BATCH_APPROVAL_STEPS
     sweep_steps: frozenset[str] = SWEEP_STEPS
+    supervised_steps: frozenset[str] = SUPERVISED_STEPS
+    supervised_estop_guard_kinds: frozenset[str] = SUPERVISED_ESTOP_GUARD_KINDS
+    supervised_sweep_tolerance_deg: float = SUPERVISED_SWEEP_TOLERANCE_DEG
+    supervised_max_minutes: float = SUPERVISED_MAX_MINUTES
+    gripper_visible_mm: float = GRIPPER_VISIBLE_MM
 
 
 MANUAL_COMMANDS_ENV = "LIGHTFALL_EXCHANGE_MANUAL_COMMANDS"

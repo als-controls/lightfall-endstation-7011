@@ -95,8 +95,10 @@ Source: the "Load lock transfer positions" sheet of the beamline's daily alignme
   24.5–27.7 mm.
 - **Grabber rotation sets the sample's orientation in the chamber** (Ron), nothing else
   in the exchange. It has ranged from -45° to 75°, and it is carried unchanged from the LL
-  to the chamber. Ask the operator what orientation this sample needs, then set it while
-  the grabber is parked, before the approach.
+  to the chamber. **Do not ask about it** (Ron, 2026-12-18: "It should be assumed that
+  the current grabber rotation is fine"): leave `grabber_rot` where it is unless the
+  operator asks for a change, and then set it while the grabber is parked, before the
+  approach.
 - **The grabber can get stuck in the dock.** Logged recoveries: rotate the grabber
   (to -40° or 45°) and nudge LL Z by about 1 mm (to 131 / 131.5) to unhook it. The
   interlocks refuse both moves while the grabber is up in the dock. If the grabber is
@@ -245,7 +247,7 @@ from the image, never from the readback:
 1. Grabber parked, dock over the axis at the face's exchange angle.
 2. **Always sweep** (Ron, 2026-12-17): `exchange_rotation_sweep` (one approval, one
    verdict), e.g. `start` -270.2, `stop` -267.7 around the expected angle, `step_deg`
-   0.5, `overtravel_deg` 1.5 (the default), `finish_at` `"crossing"` or the hole's proven
+   0.5, `overtravel_deg` **2.5**, `finish_at` `"crossing"` or the hole's proven
    angle. It moves past `start` first, so every point is approached from the same side,
    and observes each point once the image has settled. Report the table (readback,
    dy_px), `crossings`, `closest` and `finish`.
@@ -256,7 +258,17 @@ from the image, never from the readback:
    dock (the edge moved 0.12 px), so a 0.5° overtravel left the dock 0.6° short of the
    sweep's crossing; the camera caught it before any climb. Every final approach must
    come from the sweep's side after an overtravel of **at least 1.5°**: use `finish_at`
-   rather than two hand-made moves. Long `ll_z` moves and insertion pushes also turn the
+   rather than two hand-made moves. **Use 2.5°** (2026-12-18/21): with 1.5° a finish
+   approached from a point reached the other way read 0.68 px off the sweep at the same
+   readback; with 2.5° they agreed to 0.06 px. Any `ll_z` move, even the 0.036 mm
+   alignment correction (edge -1.4 px), needs a fresh approach before a climb.
+   The curve has **no peak**: the wide hole-1 sweep of 2026-12-21 (-274.5 … -267.5) is
+   monotonic at ≈2.1 px/° (the "peak" near -270.7 in older data was the overtravel point,
+   approached from the other side). So one sweep cannot tell a vertical shift of the
+   springy dock mount from an angle offset, and the edge level moves ≈1 px between
+   sessions (Ron: occasional vertical shifts are expected). Rely on the proven angle and
+   the tip-entry / approach guards; treat a crossing within ~1° of the proven angle as
+   consistent. Long `ll_z` moves and insertion pushes also turn the
    dock within the play (parked edge -1.4…-1.6 px, "deflection" +0.10…+0.14 mm with
    nothing touching), so a climb must follow a fresh approach, never an old position.
    The angle then reproduces: four approaches to -268.485 read within 0.3 px.
@@ -434,12 +446,38 @@ The operator's remarks are the most valuable output: quote them exactly in
 
 Trust ladder:
 - **Was:** one approval per action.
-- **Now:** one approval per queue for every LL motor step (`approval: "per_step"`,
+- **Was:** one approval per queue for every LL motor step (`approval: "per_step"`,
   since 2026-12-18); EPS commands one approval each.
-- **Next:** supervised automatic, stopping on any anomaly. The emergency stop (panel
-  button, `exchange_emergency_stop`) is in place for it; what it still needs is decided
-  with the operator.
+- **Now (code ready 2026-12-21, needs Ron's review and a restart):** supervised runs,
+  see below. The emergency stop passed its live test on 2026-12-21 (a panel trip
+  latched and refused the next move; mid-move, ll_z 104 → 118 stopped at 107.815).
 - **Finally:** automatic.
+
+### Supervised runs
+
+One operator approval for a whole task (`exchange_supervised_start` with a `task` such as
+"hole 4 -> hole 1"). While the run is active, use `approval: "supervised"` on
+`exchange_propose_sequence` and `exchange_rotation_sweep`: no dialogs, but every move is
+still interlocked on fresh readings, read back, observed and guarded (a default camera
+guard applies when you give none; give the step's usual guard anyway). Plan and read every
+result exactly as before: the dialogs are gone, the judgement is not.
+
+Decided in code, not by you (Ron, 2026-12-18 and 2026-12-21):
+- **Emergency stop**: a readback that misses its target, a deflection step trip, the
+  camera itself having moved (zoom, fixed chamber region). Then `exchange_status`, tell
+  the operator, record it; only they reset the stop.
+- **Pause**: any other stop (interlock refusal, hardware error, total deflection, grabber
+  height mismatch, the roll check alone, no camera), a sweep whose crossing is more than
+  1° from the `finish_at` angle (or none), a gripper the camera does not see as `extract`
+  (closed) or `ret_retract` (open) needs, the time limit (120 min), any emergency stop.
+  Explain, agree the correction, then `exchange_supervised_resume` (one approval).
+- **Grip**: seating in `approach` (`stop_when: ["seated"]`) always pauses. The gripper is
+  closed (by hand, or `exchange_propose_command`, which keeps its own approval), and the
+  operator's resume is the grip confirmation; `extract` is refused until then.
+
+Gripper and gate commands are never part of a supervised queue. End every run with
+`exchange_supervised_end` and a short summary: the operator's one verdict applies to
+every move of the run in the trust report.
 
 `exchange_trust_report` marks a step as a `promotion_candidate` after a streak of
 confirmed clean runs. At the end of a session, summarise per step: runs, corrections,

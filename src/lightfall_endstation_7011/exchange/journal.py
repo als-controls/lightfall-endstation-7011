@@ -63,7 +63,20 @@ def trust_report(entries: list[dict]) -> dict[str, Any]:
         "executed": 0, "failed": 0, "outcome_ok": 0, "outcome_not_ok": 0,
         "streak": 0, "feedback": [],
     })
+    # Supervised runs: moves carry no per-move verdict; the run's one verdict applies to
+    # every move in it (journaled after them as a supervised_verdict entry).
+    run_verdicts = {e.get("run_id"): e for e in entries if e.get("kind") == "supervised_verdict"}
+    runs = []
     for e in entries:
+        if e.get("kind") == "supervised_verdict":
+            runs.append({"run_id": e.get("run_id"), "task": e.get("task"),
+                         "decision": e.get("decision"), "feedback": e.get("feedback"),
+                         "run": e.get("run")})
+    for raw in entries:
+        e = raw
+        if (e.get("kind") == "move" and e.get("approval") == "supervised"
+                and e.get("outcome") is None and e.get("run_id") in run_verdicts):
+            e = {**e, "outcome": run_verdicts[e["run_id"]].get("decision")}
         if e.get("kind") not in ("move", "remark"):
             continue
         s = steps[e.get("step") or "(no step)"]
@@ -102,4 +115,4 @@ def trust_report(entries: list[dict]) -> dict[str, Any]:
     for step, s in steps.items():
         s["promotion_candidate"] = s["streak"] >= PROMOTION_STREAK
         report[step] = s
-    return {"promotion_streak": PROMOTION_STREAK, "steps": report}
+    return {"promotion_streak": PROMOTION_STREAK, "steps": report, "supervised_runs": runs}
