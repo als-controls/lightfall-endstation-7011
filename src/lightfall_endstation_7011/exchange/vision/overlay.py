@@ -19,7 +19,7 @@ Shown:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -99,13 +99,21 @@ def build_overlay(raw: np.ndarray, positions: dict[str, float | None] | None = N
                   store: Any = None, g: llcam.LLCamGeometry = llcam.GEOMETRY,
                   parked_mm: float = 4.5, show_windows: bool = True) -> Overlay:
     """Shapes and text for one raw frame (RGB or grayscale, the camera's full size)."""
-    from lightfall_endstation_7011.exchange.vision_service import VisionStore, analyse
+    from lightfall_endstation_7011.exchange.vision_service import (
+        VisionStore,
+        analyse,
+        camera_offset_reading,
+    )
 
     img = llcam.prepare(raw, g)
     positions = positions or {}
     store = store if store is not None else VisionStore(path=None)  # type: ignore[arg-type]
     state = state_from(positions)
-    obs = analyse(img, state, store, g, None, parked_mm=parked_mm)
+    # Measure on the registered frame (calibration pose), draw shifted back onto the
+    # live image so the windows sit where they actually look.
+    offset, (odx, ody) = camera_offset_reading(img, _camera_ref(), store, g)
+    img = llcam.register(img, odx, ody, g)
+    obs = analyse(img, state, store, g, None, parked_mm=parked_mm, offset=offset)
     out = Overlay(observation=obs)
     if show_windows:
         out.shapes.extend(window_shapes(g))
@@ -177,4 +185,27 @@ def build_overlay(raw: np.ndarray, positions: dict[str, float | None] | None = N
     for key, a in (obs.get("align") or {}).items():
         if a.get("trusted"):
             t.append(f"{key} {a['correction_mm']:+.3f} mm")
+    off = cam.get("offset") or {}
+    if off:
+        t.append(f"camera offset ({off.get('dx', 0):+.1f}, {off.get('dy', 0):+.1f}) px, "
+                 + (f"{off['source']} (score {off['score']:.2f})"
+                    if off.get("source") in ("measured", "held")
+                    else f"{off.get('source', 'none').replace('_', ' ')}: {off.get('why', '')}"))
+        if off.get("lighting_ratio") is not None:
+            t.append(f"lighting {off['lighting_ratio']:.2f}x calibration")
+    if float(np.hypot(odx, ody)) >= g.cam_register_min_px:
+        th = np.radians(g.deskew_deg)
+        rx = float(np.cos(th) * odx - np.sin(th) * ody)
+        ry = float(np.sin(th) * odx + np.cos(th) * ody)
+        out.shapes = [replace(sh, points=tuple((x + rx, y + ry) for x, y in sh.points))
+                      for sh in out.shapes]
     return out
+
+
+_REF_CACHE: list[np.ndarray | None] = []
+
+
+def _camera_ref() -> np.ndarray | None:
+    if not _REF_CACHE:
+        _REF_CACHE.append(llcam.load_camera_ref())
+    return _REF_CACHE[0]

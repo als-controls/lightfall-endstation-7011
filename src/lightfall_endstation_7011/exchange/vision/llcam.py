@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -125,6 +126,28 @@ class LLCamGeometry:
     hole_pitch_mm: float = 12.60
     max_zoom_change: float = 0.003       # 0.3 % (0.75 px of the notch period)
     max_roll_change_deg: float = 0.05    # ≈0.4 px across the dock band
+
+    # Camera offset (2026-12-21): the lower-left bore rim and the fixed strut left of
+    # the dock, matched as log-intensity gradients against the calibration frame
+    # (camera_ref_20261218.png). Clear of the dock at every LL Z (its left end reaches
+    # x ≈ 650 at LL Z 140, but only above y ≈ 860) and of the grabber collar (x ≥ 1005).
+    # On 237 frames of 2026-12-17/18 it read (0, 0) ±0.3 px at every LL Z, ll_rot and
+    # grabber height; the camera knocked on 2026-12-21 read (-10.4, +0.5).
+    cam_ref_box: tuple[int, int, int, int] = (690, 880, 990, 1150)  # x0, y0, x1, y1
+    cam_ref_split_x: int = 840            # the two halves must agree (occlusion, glare)
+    cam_ref_max_lag: int = 30
+    cam_ref_min_score: float = 0.65       # 0.78-0.84 in good light, 0.60-0.63 dim, 0.72 relit
+    cam_ref_max_split_px: float = 1.5
+    cam_max_compensation_px: float = 25.0  # beyond this the windows can't be trusted
+    cam_max_jump_px: float = 3.0           # between consecutive reliable offsets
+    cam_register_min_px: float = 0.75      # below: noise (≤0.6 px on 12-17/18), no shift
+    # The applied offset only follows a reliable measurement that differs from it by more
+    # than this; frame-to-frame noise (up to ~1 px on 12-18) would otherwise jitter the
+    # registered frame and with it the dock edge (0.4 px ≈ 0.03 mm of deflection).
+    cam_hold_px: float = 1.0
+    # Light on the rim region relative to the calibration frame (12-21 morning: ≈0.2).
+    lighting_min_ratio: float = 0.5
+    lighting_max_ratio: float = 2.5
 
 
 GEOMETRY = LLCamGeometry()
@@ -275,6 +298,134 @@ def deflection(baseline_y: float, baseline_static: np.ndarray, img: np.ndarray,
     # the check only flags a moved camera or changed exposure.
     up_px = baseline_y - edge.y  # image y grows down
     return Deflection(up_px, up_px / g.v_px_per_mm, cam.shift_px, cam.ok)
+
+
+# --- camera offset and registration -----------------------------------------------------
+#
+# The camera can be knocked (2026-12-21: 10 px sideways while the light was adjusted).
+# Instead of re-teaching every window, template and reference, measure the camera's
+# translation against the calibration frame on a fixed chamber feature and shift each
+# frame back (register it) before measuring. The match uses log-intensity gradients, so
+# a brighter or dimmer light (a multiplicative change) does not move it; a moved light
+# spot still can, which the two-halves agreement check catches.
+
+_CAM_REF_FILE = Path(__file__).parent / "data" / "camera_ref_20261218.png"
+
+
+def camera_ref_patch(img: np.ndarray, g: LLCamGeometry = GEOMETRY) -> np.ndarray:
+    """The reference region (with a 1 px border for the gradients) of a deskewed frame."""
+    x0, y0, x1, y1 = g.cam_ref_box
+    return np.asarray(img[y0 - 1:y1 + 1, x0 - 1:x1 + 1], np.float32).copy()
+
+
+def load_camera_ref(path: Path | None = None) -> np.ndarray | None:
+    """The calibration patch shipped with the package (2026-12-18 17:19, hole 2, parked,
+    the pose every window was calibrated in), or ``path`` if given."""
+    from PIL import Image  # noqa: PLC0415
+
+    p = Path(path) if path is not None else _CAM_REF_FILE
+    if not p.exists():
+        return None
+    return np.asarray(Image.open(p), np.float32)
+
+
+def _log_grads(patch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    lg = np.log(np.clip(patch.astype(np.float64), 0.0, None) + 8.0)
+    return (lg[1:-1, 2:] - lg[1:-1, :-2]) / 2.0, (lg[2:, 1:-1] - lg[:-2, 1:-1]) / 2.0
+
+
+def _match(ref_gx: np.ndarray, ref_gy: np.ndarray, cur_gx: np.ndarray,
+           cur_gy: np.ndarray, lag: int) -> tuple[float, float, float, bool]:
+    """Normalised cross-correlation of two gradient fields over ±lag px.
+    Returns (dx, dy, score, at_limit): where the reference content sits in ``cur``."""
+    from scipy.signal import correlate  # noqa: PLC0415
+
+    rx, ry = ref_gx - ref_gx.mean(), ref_gy - ref_gy.mean()
+    rnorm = float(np.sqrt((rx ** 2).sum() + (ry ** 2).sum()))
+    if rnorm <= 0:
+        return 0.0, 0.0, 0.0, True
+    ones = np.ones_like(rx)
+    n = rx.size
+    num = correlate(cur_gx, rx, mode="valid", method="fft") \
+        + correlate(cur_gy, ry, mode="valid", method="fft")
+    mx = correlate(cur_gx, ones, mode="valid", method="fft") / n
+    my = correlate(cur_gy, ones, mode="valid", method="fft") / n
+    energy = (correlate(cur_gx ** 2, ones, mode="valid", method="fft")
+              + correlate(cur_gy ** 2, ones, mode="valid", method="fft")
+              - n * (mx ** 2 + my ** 2))
+    score = num / (np.sqrt(np.clip(energy, 1e-12, None)) * rnorm)
+    i, j = np.unravel_index(int(np.argmax(score)), score.shape)
+    at_limit = i in (0, score.shape[0] - 1) or j in (0, score.shape[1] - 1)
+    dy = i + (_subpixel_peak(score[:, j], i) - i)
+    dx = j + (_subpixel_peak(score[i, :], j) - j)
+    return float(dx - lag), float(dy - lag), float(score[i, j]), bool(at_limit)
+
+
+@dataclass(frozen=True)
+class CameraOffset:
+    """Camera translation vs the calibration frame, in deskewed px (+x right, +y down):
+    a feature at (x, y) in the calibration frame is at (x + dx, y + dy) in this one."""
+
+    dx: float
+    dy: float
+    score: float
+    reliable: bool
+    parts: tuple[tuple[float, float, float], ...]  # (dx, dy, score) per half
+    lighting_ratio: float | None
+    why: str = ""
+
+    @property
+    def magnitude(self) -> float:
+        return float(np.hypot(self.dx, self.dy))
+
+
+def camera_offset(ref_patch: np.ndarray, img: np.ndarray,
+                  g: LLCamGeometry = GEOMETRY) -> CameraOffset:
+    """Measure the camera offset on the fixed rim region (see the geometry notes)."""
+    x0, y0, x1, y1 = g.cam_ref_box
+    lag = g.cam_ref_max_lag
+    H, W = img.shape[:2]
+    if x0 - lag - 1 < 0 or y0 - lag - 1 < 0 or x1 + lag + 1 > W or y1 + lag + 1 > H:
+        return CameraOffset(0.0, 0.0, 0.0, False, (), None, "reference region off the frame")
+    cur = np.asarray(img[y0 - lag - 1:y1 + lag + 1, x0 - lag - 1:x1 + lag + 1], np.float64)
+    ref_mean = float(ref_patch.mean())
+    lighting = float(cur[lag:-lag, lag:-lag].mean()) / ref_mean if ref_mean > 0 else None
+    rgx, rgy = _log_grads(ref_patch)
+    cgx, cgy = _log_grads(cur)
+    dx, dy, score, at_limit = _match(rgx, rgy, cgx, cgy, lag)
+    parts = []
+    s = g.cam_ref_split_x - x0  # split column inside the patch gradients
+    for a, b in ((0, s), (s, rgx.shape[1])):
+        pdx, pdy, psc, _ = _match(rgx[:, a:b], rgy[:, a:b],
+                                  cgx[:, a:b + 2 * lag], cgy[:, a:b + 2 * lag], lag)
+        parts.append((pdx, pdy, psc))
+    why = ""
+    if lighting is not None and lighting < g.lighting_min_ratio:
+        why = (f"too dark to measure (light {lighting:.2f}x the calibration frame; on "
+               "2026-12-21 a dim rim read a false -2 px)")
+    elif at_limit:
+        why = f"offset at the ±{lag} px search limit"
+    elif score < g.cam_ref_min_score:
+        why = f"weak match (score {score:.2f} < {g.cam_ref_min_score})"
+    elif any(abs(p[0] - dx) > g.cam_ref_max_split_px or abs(p[1] - dy) > g.cam_ref_max_split_px
+             for p in parts):
+        why = ("the two halves of the rim region disagree "
+               + ", ".join(f"({p[0]:+.1f}, {p[1]:+.1f})" for p in parts)
+               + ": occlusion, glare or a moved light")
+    return CameraOffset(dx, dy, score, not why, tuple(parts), lighting, why)
+
+
+def register(img: np.ndarray, dx: float, dy: float,
+             g: LLCamGeometry = GEOMETRY) -> np.ndarray:
+    """Shift a frame by (-dx, -dy) so its features sit where the calibration frame had
+    them; the windows, templates and references then apply unchanged. Offsets within
+    the measurement noise (``cam_register_min_px``) leave the frame untouched rather
+    than blur it by interpolation."""
+    if float(np.hypot(dx, dy)) < g.cam_register_min_px:
+        return img
+    from scipy.ndimage import shift  # noqa: PLC0415
+
+    return shift(np.asarray(img, np.float32), (-dy, -dx), order=1, mode="nearest")
 
 
 # --- camera pose ----------------------------------------------------------------------

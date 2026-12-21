@@ -23,6 +23,15 @@ Two things are taught and kept on disk:
   so a reference only applies near the LL Z it was taught at.
 
 :func:`check_guard` turns an observation into a reason to stop a queue.
+
+**Camera offset** (2026-12-21): every frame is first matched against the calibration
+frame on a fixed part of the chamber (:func:`.llcam.camera_offset`) and shifted back
+(:func:`.llcam.register`) before anything is measured, so a knocked camera does not
+invalidate the windows, baselines, templates and references taught in the calibration
+pose. Teaching registers the same way, so new references stay in that pose. When the
+match is unreliable (dim light, glare, occlusion) the last reliable offset is used and
+the observation says so; a reliable offset that jumps between frames, or one too large
+to compensate, is a camera problem (the guards stop on it).
 """
 from __future__ import annotations
 
@@ -131,6 +140,11 @@ class VisionStore:
     baselines: list[Baseline] = field(default_factory=list)
     templates: dict[str, Template] = field(default_factory=dict)
     rotation_refs: dict[str, RotationRef] = field(default_factory=dict)
+    # last reliable camera offset {dx, dy, score, t, frame}; None: never measured
+    camera_offset: dict[str, Any] | None = None
+    # a reliable offset that moved beyond the hold, waiting for a second frame to
+    # confirm it (in memory only)
+    camera_offset_pending: dict[str, Any] | None = None
 
     @classmethod
     def load(cls, path: Path) -> "VisionStore":
@@ -141,6 +155,7 @@ class VisionStore:
             store.templates = {k: Template(**t) for k, t in raw.get("templates", {}).items()}
             store.rotation_refs = {k: RotationRef(**r)
                                    for k, r in raw.get("rotation_refs", {}).items()}
+            store.camera_offset = raw.get("camera_offset")
         return store
 
     def save(self) -> None:
@@ -149,6 +164,7 @@ class VisionStore:
             "baselines": [asdict(b) for b in self.baselines],
             "templates": {k: asdict(t) for k, t in self.templates.items()},
             "rotation_refs": {k: asdict(r) for k, r in self.rotation_refs.items()},
+            "camera_offset": self.camera_offset,
         }))
 
     def baseline_for(self, positions: dict[str, Any]) -> Baseline | None:
@@ -167,6 +183,25 @@ class VisionService:
         self.geometry = geometry
         self.clearance_mm = clearance_mm
         self.store = VisionStore.load(self.data_dir / "vision_store.json")
+        # A camera_ref.png in data_dir overrides the packaged calibration patch.
+        self.camera_ref = llcam.load_camera_ref(
+            self.data_dir / "camera_ref.png" if (self.data_dir / "camera_ref.png").exists()
+            else None)
+
+    def register(self, img: np.ndarray, frame: str = "") -> tuple[np.ndarray, dict[str, Any]]:
+        """Measure the camera offset of a deskewed frame and shift it back into the
+        calibration pose. Returns the registered frame and the offset reading."""
+        if not isinstance(img, np.ndarray) or img.ndim != 2:  # test doubles
+            return img, {"source": "none", "reliable": False, "dx": 0.0, "dy": 0.0}
+        reading, (dx, dy) = camera_offset_reading(img, self.camera_ref, self.store,
+                                                  self.geometry)
+        if reading.get("updated"):
+            self.store.camera_offset = {"dx": round(dx, 3), "dy": round(dy, 3),
+                                        "score": reading["score"], "t": time.time(),
+                                        "frame": frame}
+            if self.store.path is not None:
+                self.store.save()
+        return llcam.register(img, dx, dy, self.geometry), reading
 
     # --- capture ----------------------------------------------------------------------
 
@@ -200,6 +235,7 @@ class VisionService:
             raise ValueError("take the dock baseline with the grabber parked "
                              f"(grabber Z {z}); a touching grabber hides the contact lift")
         img, path = self._capture(label)
+        img, _ = self.register(img, path)
         edge = llcam.dock_edge(img, self.geometry)
         if edge.y is None:
             raise ValueError("no dock underside in view; move the dock over the grabber first")
@@ -215,6 +251,7 @@ class VisionService:
 
     def teach_template(self, key: str, state: MachineState) -> dict[str, Any]:
         img, path = self._capture(f"template_{key}")
+        img, _ = self.register(img, path)
         pos = state.positions
         cam = llcam.camera_pose(img, self.geometry)
         t = Template(key, llcam.align_profile(img, self.geometry).tolist(),
@@ -237,6 +274,7 @@ class VisionService:
         if z is None or z > self.clearance_mm:
             raise ValueError(f"teach the rotation reference with the grabber parked (grabber Z {z})")
         img, path = self._capture(f"rotation_ref_{face}")
+        img, _ = self.register(img, path)
         edge = llcam.dock_edge(img, self.geometry)
         if edge.y is None or not edge.over_axis:
             raise ValueError("the dock must be over the grabber axis, with its underside in view")
@@ -255,8 +293,9 @@ class VisionService:
         if gripper_cmd_open is None:
             gripper_cmd_open = state.flags.get("gripper_open_cmd")
         img, path = self._capture(label)
+        img, offset = self.register(img, path)
         obs = analyse(img, state, self.store, self.geometry, gripper_cmd_open,
-                      parked_mm=self.clearance_mm)
+                      parked_mm=self.clearance_mm, offset=offset)
         obs.update(t=time.time(), frame=path, label=label)
         self._record(obs)
         return obs
@@ -264,9 +303,10 @@ class VisionService:
     def metrics_now(self, state: MachineState) -> dict[str, float]:
         """The settle metrics of one frame, not saved (the "before" of a move)."""
         jpeg = self.camera.grab_jpeg()
-        return settle_metrics(analyse(self.prepare(jpeg), state, self.store, self.geometry,
+        img, offset = self.register(self.prepare(jpeg))
+        return settle_metrics(analyse(img, state, self.store, self.geometry,
                                       state.flags.get("gripper_open_cmd"),
-                                      parked_mm=self.clearance_mm))
+                                      parked_mm=self.clearance_mm, offset=offset))
 
     def observe_settled(self, state: MachineState, label: str = "observe",
                         gripper_cmd_open: bool | None = None,
@@ -299,8 +339,9 @@ class VisionService:
             now = clock() - t0
             if jpeg != last_jpeg:
                 last_jpeg = jpeg
-                obs = analyse(self.prepare(jpeg), state, self.store, self.geometry,
-                              gripper_cmd_open, parked_mm=self.clearance_mm)
+                img, offset = self.register(self.prepare(jpeg))
+                obs = analyse(img, state, self.store, self.geometry,
+                              gripper_cmd_open, parked_mm=self.clearance_mm, offset=offset)
                 m = settle_metrics(obs)
                 frames.append((now, m, jpeg, obs))
                 if before is not None and _differs(m, before):
@@ -391,8 +432,13 @@ def _differs(m: dict[str, float], before: dict[str, float]) -> bool:
 def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
             g: llcam.LLCamGeometry = llcam.GEOMETRY,
             gripper_cmd_open: bool | None = None,
-            parked_mm: float = 4.5) -> dict[str, Any]:
-    """Every measurement that applies to this frame and machine state."""
+            parked_mm: float = 4.5,
+            offset: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Every measurement that applies to this frame and machine state.
+
+    ``img`` should already be registered (:meth:`VisionService.register`); ``offset`` is
+    that registration's reading, reported under ``camera.offset`` and folded into
+    ``camera.ok``."""
     pos = state.positions
     z = pos.get("grabber_z")
     warnings: list[str] = []
@@ -403,6 +449,21 @@ def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
     base = store.baseline_for(pos)
     parked = z is not None and z <= parked_mm
     camera = camera_reading(llcam.camera_pose(img, g), g, base if parked else None)
+    if offset is not None:
+        camera["offset"] = {k: v for k, v in offset.items() if k != "problems"}
+        if offset.get("problems"):
+            camera.setdefault("problems", []).extend(offset["problems"])
+            camera["ok"] = False
+        elif offset.get("reliable") and camera.get("ok") is None:
+            camera["ok"] = True
+        if offset.get("why"):
+            warnings.append("camera offset not measured reliably (" + offset["why"]
+                            + f"); using {offset['source'].replace('_', ' ')} "
+                            f"({offset['dx']:+.1f}, {offset['dy']:+.1f}) px")
+        lr = offset.get("lighting_ratio")
+        if lr is not None and not (g.lighting_min_ratio <= lr <= g.lighting_max_ratio):
+            warnings.append(f"lighting {lr:.2f}x the calibration frame: the edge, rim and "
+                            "prong detectors may fail or read off")
     obs["camera"] = camera
     if camera.get("ok") is False:
         warnings.append("camera pose changed (" + "; ".join(camera["problems"]) + "): the "
@@ -411,13 +472,18 @@ def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
         warnings.append("no dock baseline for this LL Z / LL rot: deflection not measured "
                         "(exchange_observe with set_baseline while parked)")
     else:
-        d = llcam.deflection(base.dock_y, np.asarray(base.static), img, g)
-        dock.update(deflection_mm=round(d.up_mm, 4),
-                    camera_ok=bool(d.valid and camera.get("ok") is not False),
-                    camera_shift_px=round(d.camera_shift_px, 2))
-        if not d.valid:
-            warnings.append("camera moved or exposure changed since the baseline: "
-                            "deflection not trustworthy")
+        # The frame is registered, so the baseline height applies as taught; the old
+        # shading-patch check (static profile) is kept for the record only: it reacted
+        # to the light and could not see a sideways camera shift (2026-12-21).
+        static = llcam.camera_check(np.asarray(base.static), img, g)
+        if edge.y is None:
+            dock.update(deflection_mm=float("nan"), camera_ok=False)
+            warnings.append("no dock underside in view: deflection not measured")
+        else:
+            up_px = base.dock_y - edge.y
+            dock.update(deflection_mm=round(up_px / g.v_px_per_mm, 4),
+                        camera_ok=camera.get("ok") is not False)
+        dock["static_shift_px"] = round(static.shift_px, 2)
     obs["dock"] = dock
 
     if edge.y is not None:
@@ -471,6 +537,69 @@ def analyse(img: np.ndarray, state: MachineState, store: VisionStore,
             + ": rotation not measured; sweep with the grabber parked, and teach one "
             "(teach_rotation_ref) once the grabber has passed this hole's flange")
     return obs
+
+
+def camera_offset_reading(img: np.ndarray, ref: np.ndarray | None, store: VisionStore,
+                          g: llcam.LLCamGeometry = llcam.GEOMETRY
+                          ) -> tuple[dict[str, Any], tuple[float, float]]:
+    """The camera offset to register ``img`` with, and what to report about it.
+
+    The applied offset is the stored one while reliable measurements stay within
+    ``cam_hold_px`` of it (``source: held``). A reliable measurement further away is
+    ``pending`` until the next reliable frame confirms it (within the hold); then it is
+    applied (``source: measured``, ``updated``: store it). One noisy frame (-0.98 px on
+    2026-12-18) thus never moves the registration. An unreliable match keeps the stored
+    offset (``source: last_reliable``), or none at all (``source: none``, i.e. 0, 0).
+    ``problems`` (camera.ok False) when a reliable offset jumps by more than
+    ``cam_max_jump_px`` from the last one (the camera was knocked during the run) or is
+    beyond ``cam_max_compensation_px``."""
+    prev = store.camera_offset
+    if ref is None:
+        dx, dy = (prev["dx"], prev["dy"]) if prev else (0.0, 0.0)
+        return ({"source": "last_reliable" if prev else "none", "reliable": False,
+                 "dx": dx, "dy": dy, "why": "no camera reference patch"}, (dx, dy))
+    o = llcam.camera_offset(ref, img, g)
+    out: dict[str, Any] = {
+        "measured": [round(o.dx, 2), round(o.dy, 2)], "score": round(o.score, 3),
+        "reliable": o.reliable,
+        "lighting_ratio": None if o.lighting_ratio is None else round(o.lighting_ratio, 2),
+    }
+    problems: list[str] = []
+    pend = store.camera_offset_pending
+    if o.reliable and prev is not None \
+            and np.hypot(o.dx - prev["dx"], o.dy - prev["dy"]) <= g.cam_hold_px:
+        dx, dy = prev["dx"], prev["dy"]
+        out["source"] = "held"
+        store.camera_offset_pending = None
+    elif o.reliable and (prev is None or (
+            pend is not None
+            and np.hypot(o.dx - pend["dx"], o.dy - pend["dy"]) <= g.cam_hold_px)):
+        dx, dy = o.dx, o.dy
+        out["source"] = "measured"
+        out["updated"] = True
+        store.camera_offset_pending = None
+    elif o.reliable:
+        dx, dy = prev["dx"], prev["dy"]
+        out["source"] = "pending"
+        out["pending"] = [round(o.dx, 2), round(o.dy, 2)]
+        store.camera_offset_pending = {"dx": o.dx, "dy": o.dy}
+        jump = float(np.hypot(o.dx - prev["dx"], o.dy - prev["dy"]))
+        if jump > g.cam_max_jump_px:
+            problems.append(f"camera shifted {jump:.1f} px since the last reliable "
+                            f"offset ({prev['dx']:+.1f}, {prev['dy']:+.1f}) -> "
+                            f"({o.dx:+.1f}, {o.dy:+.1f}): knocked during the run? "
+                            "(applied once the next frame confirms it)")
+    else:
+        dx, dy = (prev["dx"], prev["dy"]) if prev else (0.0, 0.0)
+        out["source"] = "last_reliable" if prev else "none"
+        out["why"] = o.why
+    if np.hypot(dx, dy) > g.cam_max_compensation_px:
+        problems.append(f"camera offset ({dx:+.1f}, {dy:+.1f}) px is beyond the "
+                        f"±{g.cam_max_compensation_px:g} px that registration can absorb")
+    out.update(dx=round(dx, 2), dy=round(dy, 2))
+    if problems:
+        out["problems"] = problems
+    return out, (dx, dy)
 
 
 # Within this of a face's nominal exchange angle the observation is labelled with that
@@ -715,8 +844,9 @@ def deflection_growth(prev: float, new: float) -> float:
 # What tripped a guard, for callers that act differently on each (supervised runs trip the
 # emergency stop on some and only pause on others):
 #   camera_unavailable  no observation could be made
-#   camera_moved        the camera itself moved: zoom changed, or the fixed chamber region
-#                       shifted / exposure changed (deflection check invalid)
+#   camera_moved        the camera itself moved: zoom changed, the camera offset jumped
+#                       (knocked mid-run) or is beyond compensation, or the dock edge is
+#                       not in view (deflection not measured)
 #   camera_roll         only the roll check failed. The roll is read from the dock edge,
 #                       so the dock turning within the ll_rot backlash also trips it
 #                       (2026-12-18, twice, with the camera untouched)

@@ -10,7 +10,7 @@ What happens when something goes wrong is decided here, in code, not by the agen
 
 - **emergency stop** (latched; only the operator resets it on the panel): a readback that
   misses its target, a deflection step trip (new contact or a snag), or the camera itself
-  having moved (zoom, fixed chamber region). Agreed with Ron 2026-12-18; refined 2026-12-21
+  having moved (zoom, camera-offset jump). Agreed with Ron 2026-12-18; refined 2026-12-21
   (decision 1a: the roll check alone only pauses).
 - **pause** (the run stops; the operator approves a resume): anything else that stops a
   queue: an interlock refusal, a hardware error, the total deflection limit, a grabber

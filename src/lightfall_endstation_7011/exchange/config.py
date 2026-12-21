@@ -241,7 +241,7 @@ SWEEP_STEPS: frozenset[str] = frozenset({"check_rotation", "ret_check_rotation"}
 # approves a whole run once; inside it the agent's motor queues and rotation sweeps run
 # without approval or verdict dialogs, still interlocked, read back, observed and guarded.
 # Decisions (Ron, 2026-12-21):
-#   1a: trip the emergency stop when the camera itself moved (zoom, fixed chamber region),
+#   1a: trip the emergency stop when the camera itself moved (zoom, camera-offset jump),
 #       only pause on the roll check alone (the dock turning within the backlash fakes it);
 #   2:  pause only when a sweep's crossing is more than ~1 deg from the proven angle (the
 #       springy dock mount shifts the edge level ~1 px between sessions);

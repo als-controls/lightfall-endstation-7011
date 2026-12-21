@@ -413,8 +413,27 @@ it was calibrated on. Trust them in that order, and say which one a decision res
   seeded from the 2026-12-17 extraction frames.
 - **Dock clear** (`dock.over_axis`): reliable; it says nothing about the arm's path
   higher up (use the taught `ll_z.clear`).
-- **Camera check**: every observation compares a fixed chamber region with the baseline;
-  `camera_ok: false` means the camera or exposure changed and the numbers are void.
+- **Camera offset and registration** (`camera.offset`, 2026-12-21): the camera can be
+  knocked (2026-12-21: 10 px sideways while the light was adjusted). Every frame is
+  matched against the calibration frame (2026-12-18, the pose all windows, baselines,
+  templates and references were taught in) on the lower-left bore rim and the fixed
+  strut, as log-intensity gradients, and shifted back before anything is measured. So
+  a knocked camera does **not** need re-teaching; teaching registers the same way.
+  `source`: `held` (the stored offset, measurements agree within 1 px), `measured`
+  (a new offset, confirmed on two frames), `pending` (a new offset seen once, not yet
+  applied), `last_reliable` / `none` (no reliable match this frame: the stored offset,
+  or 0). Unreliable when the light is under 0.5x the calibration frame, the match is
+  weak, or the two halves of the region disagree (glare, occlusion, a moved light):
+  the 2026-12-21 morning light (0.2-0.4x) read a false -2 px. The calibration-era
+  frames read 0 ±0.6 px; offsets under 0.75 px are not applied. **Camera problems**
+  (`camera.ok` false, guards stop, supervised runs trip the emergency stop): a
+  reliable offset that jumps more than 3 px from the stored one (knocked during the
+  run; reported on the first frame, applied once the next confirms it), or one beyond
+  25 px (too far to compensate). `camera.offset.lighting_ratio` under 0.5 adds a
+  warning: the edge, rim and prong detectors may fail (on 2026-12-21 the rim/seat
+  detector saw nothing all approach). `dock.static_shift_px` is the old shading-patch
+  check, kept for the record only: it reacted to the light and could not see a
+  sideways shift. Registration needs this Lightfall restarted after 2026-12-21.
 - **Camera pose** (`camera`, 2026-12-18): every window above assumes the camera's
   2026-12-17 roll and zoom. `zoom` is the period of the dock's lower-face notches (one
   per 12.60 mm hole pitch; 250.5 px, ±0.1 % over two days, independent of LL Z) against
@@ -428,16 +447,48 @@ it was calibrated on. Trust them in that order, and say which one a decision res
   dock turning within the `ll_rot` backlash also moves it: after the hole 2 extraction on
   2026-12-18 it read -0.062° with the camera untouched (chamber region shift -0.12 px,
   zoom unchanged) and was normal again at the next baseline. When only the roll trips,
-  check `camera_shift_px` and zoom and re-approach `ll_rot` before calling the camera
-  moved. Horizontal camera shift is not measured
-  (no fixed feature yet). The Sample Transfer panel can draw all windows and readings
-  over the live Load Lock Cam ("Overlay" checkbox, panel action
-  `set_loadlock_overlay`).
+  check `camera.offset` and zoom and re-approach `ll_rot` before calling the camera
+  moved. Roll and zoom are checked, not compensated. The Sample Transfer panel can draw
+  all windows and readings over the live Load Lock Cam ("Overlay" checkbox, panel
+  action `set_loadlock_overlay`); the windows are drawn shifted by the camera offset,
+  where they actually look, and the text shows the offset and the light.
 
 Shadow mode: report the camera's reading next to every outcome. When it disagrees with
 the operator, record both with `exchange_remark`; those disagreements are what the
 thresholds are re-tuned on. Every observation's frame and numbers are saved under
 `~/.lightfall/exchange/vision/` and grow the dataset.
+
+### Diagnostics
+
+**Did the camera move, or the dock, or only the light?** Compare two saved frames
+taken with no motor moved in between (or the same pose on two days):
+
+```
+~/PycharmProjects/ncs/.venv/bin/python -I -m lightfall_endstation_7011.exchange.vision.diagnostics \
+    BEFORE.jpg AFTER.jpg -o /tmp/llcam_compare.jpg --open
+```
+
+Frames are under `~/.lightfall/exchange/vision/frames/<day>/` (the `frame` of each
+observation). It prints each feature's shift (gradient profiles, lighting-robust): the
+fixed bore rim and strut, the pin/grabber, the dock holes, notches and alignment band,
+the dock underside (vertical), the old check patch, and each frame's camera offset. It
+also writes one picture: vertical strips alternating before/after (a sideways shift
+breaks every vertical edge), the same with "after" shifted back (the edges join), and
+horizontal strips (vertical shifts). The **red/cyan overlay** (before = red,
+after = cyan) shows colour fringes on every edge that moved, and none once compensated.
+Ron liked this one: use it to show the operator. Reading it:
+
+- rim, grabber and dock all shift by the same amount: **the camera moved** (the
+  registration absorbs it; nothing to re-teach unless it is beyond 25 px);
+- only the dock shifted: the dock moved (LL Z or the springy mount);
+- nothing shifted but readings changed: the light (check `lighting_ratio`).
+
+2026-12-21 example: `20261221-111813-740_hole2_arrival_recheck.jpg` ->
+`20261221-134026-823_hole2_after_lighting_fix.jpg`: rim -9/-10, pin -10, dock -10,
+underside 0, old patch +9 (the light): the camera was knocked 10 px sideways.
+
+To show a frame to the operator, open it with `xdg-open` (the desktop viewer); images
+you only read yourself are not shown to them.
 
 ### Building trust
 
@@ -464,7 +515,7 @@ result exactly as before: the dialogs are gone, the judgement is not.
 
 Decided in code, not by you (Ron, 2026-12-18 and 2026-12-21):
 - **Emergency stop**: a readback that misses its target, a deflection step trip, the
-  camera itself having moved (zoom, fixed chamber region). Then `exchange_status`, tell
+  camera itself having moved (zoom, or a camera-offset jump or one beyond compensation). Then `exchange_status`, tell
   the operator, record it; only they reset the stop.
 - **Pause**: any other stop (interlock refusal, hardware error, total deflection, grabber
   height mismatch, the roll check alone, no camera), a sweep whose crossing is more than
