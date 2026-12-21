@@ -23,7 +23,7 @@ from lightfall_endstation_7011.alignment.fitting import fit_falling_edge_halfcut
 # only detector; the skill prompt enforces this and check_beam echoes it back.
 DIODE_NAME = "DetectorDiodeCurrent"
 LIFT_MOTOR = "sample_lift"
-THETA_MOTOR = "sample_rotate_steppertheta"
+THETA_MOTOR = "sample_rotate_stepper_theta"
 # sample_lift is mechanically coupled to sample_translate — the per-step
 # plan template re-asserts COUPLED_HOLD_MOTOR to its current value at every
 # step of any lift scan. Keep this list in sync with the prompt.
@@ -403,7 +403,7 @@ def _plot_convergence_impl(cycles: list, *, lift_tol: float = 10.0, theta_tol: f
         ax_l.legend(loc="best")
 
     ax_t.plot(idx, thetas, "o-", color="#d62728")
-    ax_t.set_ylabel("sample_rotate_steppertheta (deg)")
+    ax_t.set_ylabel("sample_rotate_stepper_theta (deg)")
     ax_t.set_xlabel("cycle")
     ax_t.grid(True, alpha=0.3)
     if len(thetas) >= 2:
@@ -571,7 +571,7 @@ class ReflectionAlignmentAgent(ToolPlugin):
                 "type": "object",
                 "properties": {
                     "uid": {"type": "string", "description": "Run uid of the theta scan."},
-                    "x_field": {"type": "string", "description": "Motor column name (defaults to sample_rotate_steppertheta)."},
+                    "x_field": {"type": "string", "description": "Motor column name (defaults to sample_rotate_stepper_theta)."},
                     "y_field": {"type": "string", "description": "Diode column name (defaults to DetectorDiodeCurrent)."},
                 },
                 "required": ["uid"],
