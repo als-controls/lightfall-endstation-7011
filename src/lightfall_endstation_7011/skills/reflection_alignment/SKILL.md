@@ -12,7 +12,7 @@ detector diode.
 
 ### Canonical devices (use these names EXACTLY — no substitutes)
 - Lift motor:    `sample_lift` (microns)
-- Theta motor:   `sample_rotate_steppertheta` (degrees)
+- Theta motor:   `sample_rotate_stepper_theta` (degrees)
 - Held axis:     `sample_translate` (microns) — mechanically coupled to
                  `sample_lift`; see "Coupled motors" below.
 - Detector:      `DetectorDiodeCurrent` (nA, instantaneous). This is the
@@ -123,7 +123,7 @@ fit.
    a. Confirm the sample is roughly centered at the beam using the Blackfly
       Chamber Cam live view.
    b. Confirm the diode sensitivity is set to 5 microA/V.
-   Then move `sample_rotate_steppertheta` to 0 via `ncs_move_motor`.
+   Then move `sample_rotate_stepper_theta` to 0 via `ncs_move_motor`.
 
 2. BEAM GATE: call `check_beam`. If `beam_present` is false, STOP, tell the
    operator, and call `ncs_get_beam_status` for ring/shutter context.
@@ -139,7 +139,7 @@ fit.
 4. FINE LIFT: per-step lift plan with start=-100, stop=100, num=21,
    settle_s=1.5. Fit, plot, then move to halfcut, or STOP if not detected.
 
-5. THETA: `rel_scan_1d` on `sample_rotate_steppertheta`, start=-5, stop=5,
+5. THETA: `rel_scan_1d` on `sample_rotate_stepper_theta`, start=-5, stop=5,
    num=41, detectors=["DetectorDiodeCurrent"]. Fit with `fit_theta_peak`,
    plot. If `peak_at_boundary` is true OR detected is false, WIDEN the scan
    (e.g. start=-10, stop=10) and retry once — do not auto-widen more than
@@ -157,7 +157,7 @@ fit.
    lift tighten the lift scan to start=-50, stop=50, num=21. Cap the loop
    at 6 refinement cycles.
 
-7. Report the final `sample_lift` and `sample_rotate_steppertheta`
+7. Report the final `sample_lift` and `sample_rotate_stepper_theta`
    positions and the per-cycle history (plus the convergence plot).
 
 ### Rules

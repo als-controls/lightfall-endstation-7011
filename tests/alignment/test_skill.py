@@ -18,7 +18,7 @@ def test_system_prompt_covers_devices_and_rules():
     assert body.strip(), "system prompt must not be empty"
     for token in (
         "sample_lift",
-        "sample_rotate_steppertheta",
+        "sample_rotate_stepper_theta",
         "DetectorDiodeCurrent",
         "500 nA",
         "half-cut",

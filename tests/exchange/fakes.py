@@ -8,13 +8,13 @@ from lightfall_endstation_7011.exchange.interlocks import MachineState
 
 
 def parked_state(**positions) -> MachineState:
-    pos = {"ll_z": 144.6, "ll_rot": -90.0, "grabber_rot": 0.0, "grabber_z": 1.6, "theta": 0.0}
+    pos = {"ll_z": 144.6, "ll_rot": -270.0, "grabber_rot": 0.0, "grabber_z": 1.6, "theta": 0.0}
     pos.update(positions)
     return MachineState(
         positions=pos,
         moving={k: False for k in pos},
         flags={"gripper_open_cmd": True, "gate_open": False, "gate_closed": True,
-               "transfer_arm_retracted": True, "ll_vacuum_ok": True},
+               "grabber_parked": True, "ll_vacuum_ok": True},
         soft_limits={k: (-1000.0, 1000.0) for k in pos},
     )
 

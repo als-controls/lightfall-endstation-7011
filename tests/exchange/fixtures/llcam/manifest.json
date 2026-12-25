@@ -1,0 +1,154 @@
+{
+ "window": [
+  780,
+  680,
+  1700,
+  1200
+ ],
+ "frame_shape": [
+  1536,
+  2304
+ ],
+ "deskewed": true,
+ "source": "~/lightfall/exchange_data/2026-12-17/frames (cam-LL, 2026-12-17)",
+ "frames": {
+  "c_park": {
+   "grabber_z": 4.02,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "on_grabber_parked",
+   "dock_over_axis": true,
+   "note": "parked with the hole 1 peg; the true dock rest position (deflection baseline)"
+  },
+  "base3_2875": {
+   "grabber_z": 28.75,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "open",
+   "peg": "in_dock",
+   "seated": false,
+   "note": "after the operators' manual 1 deg turn; grabber post already pressing the peg"
+  },
+  "a3_2955": {
+   "grabber_z": 29.55,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "open",
+   "peg": "in_dock",
+   "seated": false
+  },
+  "a3_3035": {
+   "grabber_z": 30.35,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "open",
+   "peg": "in_dock",
+   "seated": true,
+   "note": "operator: 'in the correct position to seat'"
+  },
+  "g3_3035": {
+   "grabber_z": 30.35,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "in_dock",
+   "seated": true,
+   "note": "gripper closed from bl701scatter; collar seen"
+  },
+  "e3_2985": {
+   "grabber_z": 29.85,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "in_dock",
+   "note": "first 0.5 mm down only took up grip slack"
+  },
+  "e3_2635": {
+   "grabber_z": 26.35,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "extracting"
+  },
+  "e3_1960": {
+   "grabber_z": 19.6,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "extracting"
+  },
+  "e3_1485": {
+   "grabber_z": 14.85,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "extracting"
+  },
+  "e3_1010": {
+   "grabber_z": 10.1,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "extracting",
+   "note": "rounded tip at the dock underside"
+  },
+  "e3_0915": {
+   "grabber_z": 9.15,
+   "ll_z": 120.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "released",
+   "note": "clear gap between tip and dock"
+  },
+  "c_1135": {
+   "grabber_z": 4.02,
+   "ll_z": 113.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "on_grabber_parked"
+  },
+  "c_1065": {
+   "grabber_z": 4.02,
+   "ll_z": 106.5,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "on_grabber_parked",
+   "dock_over_axis": false
+  },
+  "c_0600": {
+   "grabber_z": 4.02,
+   "ll_z": 6.0,
+   "ll_rot": -268.06,
+   "gripper": "closed",
+   "peg": "on_grabber_parked",
+   "dock_over_axis": false,
+   "note": "dock out of view (ll_z.clear)"
+  },
+  "base2_23": {
+   "grabber_z": 23.0,
+   "ll_z": 120.5,
+   "ll_rot": -270.0,
+   "gripper": "open",
+   "peg": "in_dock",
+   "note": "previous session, wrong face angle; baseline for a2_*"
+  },
+  "a2_2755": {
+   "grabber_z": 27.55,
+   "ll_z": 120.5,
+   "ll_rot": -270.0,
+   "gripper": "open",
+   "peg": "in_dock",
+   "deflected": false
+  },
+  "a2_2775": {
+   "grabber_z": 27.75,
+   "ll_z": 120.5,
+   "ll_rot": -270.0,
+   "gripper": "open",
+   "peg": "in_dock",
+   "deflected": true,
+   "note": "operator: 'deflected. pause and we'll take over' (wrong face angle: collision)"
+  }
+ }
+}

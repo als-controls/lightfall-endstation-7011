@@ -86,7 +86,7 @@ def test_snapshot_marks_missing_axes_unreadable():
 
 
 def test_unreadable_flag_is_none():
-    signals = {"BL0701:VVR1104:isOpen": _Sig(fail=True)}
+    signals = {"BL0701:VVR1104:IsOpen": _Sig(fail=True)}
     state = _io(_Catalog(), signals).snapshot()
     assert state.flags["gate_open"] is None
 
@@ -119,3 +119,66 @@ def test_command_writes_one():
     io = _io(_Catalog(), signals)
     io.command("gripper_close")
     assert signals["BL0701:Gripper:CloseReq"].puts == [1]
+
+
+class _AccessSig:
+    def __init__(self, write, connected=True, connect_error=False):
+        self.write_access, self.connected, self._err = write, connected, connect_error
+
+    def wait_for_connection(self, timeout=None):
+        if self._err:
+            raise TimeoutError("not connected")
+
+
+@pytest.mark.parametrize("sig,expected", [
+    (_AccessSig(True), True),
+    (_AccessSig(False), False),
+    # caproto ophyd reports write_access=True before connecting: never trust that
+    (_AccessSig(True, connected=False), None),
+    (_AccessSig(True, connect_error=True), None),
+])
+def test_write_access_only_counts_once_connected(sig, expected):
+    from lightfall_endstation_7011.exchange.hardware import _write_access
+
+    assert _write_access(sig, timeout=0.1) is expected
+
+
+class _DeadSig:
+    """An EPS flag that never connects: every get() costs the full timeout."""
+
+    connected = False
+
+    def __init__(self):
+        self.gets = 0
+
+    def get(self, timeout=None):
+        self.gets += 1
+        raise TimeoutError("not connected")
+
+
+def test_dead_flags_are_not_waited_on_every_snapshot():
+    dead = _DeadSig()
+    cfg = ExchangeConfig()
+    io = CatalogIO(cfg, lambda: _Catalog(), signal_factory=lambda pv: dead)
+    first = io.snapshot()
+    assert all(v is None for v in first.flags.values())
+    n = dead.gets
+    assert n == len(cfg.flags)
+    io.snapshot()
+    io.snapshot()
+    assert dead.gets == n  # later snapshots return "unknown" at once
+    dead.connected = True  # channel came up: read again
+    io.snapshot()
+    assert dead.gets == 2 * n
+
+
+def test_preflight_retries_dead_flags_and_reports_the_address_list(monkeypatch):
+    monkeypatch.setenv("EPICS_CA_ADDR_LIST", "192.168.10.255")
+    dead = _DeadSig()
+    cfg = ExchangeConfig()
+    io = CatalogIO(cfg, lambda: _Catalog(), signal_factory=lambda pv: dead)
+    io.snapshot()
+    n = dead.gets
+    report = io.preflight()
+    assert dead.gets >= 2 * n
+    assert report["ca_addr_list"] == "192.168.10.255"

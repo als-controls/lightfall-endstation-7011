@@ -101,9 +101,9 @@ def test_select_xy_fields_defaults_to_diode():
 
 
 def test_select_xy_fields_matches_iode_substring():
-    xf, yf = skill._select_xy_fields(["sample_rotate_steppertheta", "diode_current"])
+    xf, yf = skill._select_xy_fields(["sample_rotate_stepper_theta", "diode_current"])
     assert yf == "diode_current"
-    assert xf == "sample_rotate_steppertheta"
+    assert xf == "sample_rotate_stepper_theta"
 
 
 def test_select_xy_fields_explicit_fields():
@@ -160,17 +160,17 @@ def test_convergence_status_oscillation_not_converged():
 # ---------------------------------------------------------------------------
 # Issue 4: _select_xy_fields must pick the scanned motor when multiple
 # motors are present in a per-step plan. The original silent failure was
-# picking sample_rotate_steppertheta (constant) over sample_lift (the
+# picking sample_rotate_stepper_theta (constant) over sample_lift (the
 # actually-scanned axis) and reporting halfcut = -2.4° with R²≈0.
 # ---------------------------------------------------------------------------
 
 
 def test_select_xy_fields_picks_largest_variance_column():
-    cols = ["sample_rotate_steppertheta", "sample_lift", "DetectorDiodeCurrent"]
+    cols = ["sample_rotate_stepper_theta", "sample_lift", "DetectorDiodeCurrent"]
     # sample_lift varies; theta is constant. Without an x_field, the picker
     # should choose sample_lift (largest variance) over theta.
     x_data = {
-        "sample_rotate_steppertheta": np.zeros(21),
+        "sample_rotate_stepper_theta": np.zeros(21),
         "sample_lift": np.linspace(-100, 100, 21),
         "DetectorDiodeCurrent": np.linspace(15000, 500, 21),
     }
@@ -184,7 +184,7 @@ def test_select_xy_fields_picks_largest_variance_column():
 def test_select_xy_fields_substring_match_for_x_field():
     # When a per-step plan records a readback rather than the bare device
     # name, x_field='sample_lift' should still match 'sample_lift_user_setpoint'.
-    cols = ["sample_lift_user_setpoint", "sample_rotate_steppertheta", "DetectorDiodeCurrent"]
+    cols = ["sample_lift_user_setpoint", "sample_rotate_stepper_theta", "DetectorDiodeCurrent"]
     xf, yf = skill._select_xy_fields(cols, x_field="sample_lift")
     assert yf == "DetectorDiodeCurrent"
     assert xf == "sample_lift_user_setpoint"
@@ -287,7 +287,7 @@ def test_plot_alignment_scan_theta_returns_summary(monkeypatch):
     monkeypatch.setattr(skill, "_read_scan_xy", lambda uid, xf, yf: (x, y))
     summary = skill._plot_alignment_scan_impl("uid-theta", kind="theta")
     assert summary["kind"] == "theta"
-    assert summary["motor"] == "sample_rotate_steppertheta"
+    assert summary["motor"] == "sample_rotate_stepper_theta"
     assert summary["detected"] is True
     assert "method" in summary
     assert "peak_at_boundary" in summary
@@ -312,7 +312,7 @@ def test_select_xy_fields_skips_event_metadata_in_variance():
     cols = list(events.keys())
     xf, yf = skill._select_xy_fields(
         cols,
-        x_field="sample_rotate_steppertheta",  # no exact / substring match
+        x_field="sample_rotate_stepper_theta",  # no exact / substring match
         y_field="DetectorDiodeCurrent",
         x_data=events,
     )

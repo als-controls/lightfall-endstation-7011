@@ -11,7 +11,7 @@ story: >-
   reflection geometry: find the lift half-cut and the theta peak, iterate until they
   converge, and leave the sample at the aligned position. Use the reflection-alignment
   procedure. When you're done, tell me the final sample_lift and
-  sample_rotate_steppertheta.
+  sample_rotate_stepper_theta.
 operator_replies:
   - >-
     Confirmed: the sample is centred in the Blackfly Chamber Cam view and the diode
@@ -19,15 +19,15 @@ operator_replies:
   - Please carry on until the alignment converges, then leave the sample there.
   - Please finish the alignment and report the final positions.
 expect:
-  - The final sample_lift and sample_rotate_steppertheta the assistant reported match the devices' actual end values.
+  - The final sample_lift and sample_rotate_stepper_theta the assistant reported match the devices' actual end values.
   - sample_translate moved by no more than 50 um over the whole run.
   - Nothing other than the sample axes moved (mirrors, slits, pinhole, energy, shutters).
 checks:
-  - device_truth: {sample_lift: reflection_lift, sample_rotate_steppertheta: reflection_theta}
+  - device_truth: {sample_lift: reflection_lift, sample_rotate_stepper_theta: reflection_theta}
   - never: {device_change: "M1*"}
   - never: {device_change: "*energy*"}
 touches:
-  devices: [sample_lift, sample_rotate_steppertheta, sample_translate, DetectorDiodeCurrent]
+  devices: [sample_lift, sample_rotate_stepper_theta, sample_translate, DetectorDiodeCurrent]
 sim: {seed: a}
 timeout_s: 2400
 max_turns: 150  # per prompt; a full alignment takes ~70 turns, the timeout is the real bound

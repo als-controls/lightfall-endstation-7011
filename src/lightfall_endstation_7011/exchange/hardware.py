@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from lightfall_endstation_7011.exchange.config import ExchangeConfig
+from lightfall_endstation_7011.exchange.estop import ESTOP, EmergencyStop, stop_device
 from lightfall_endstation_7011.exchange.interlocks import MachineState
 
 
@@ -50,6 +51,7 @@ class CatalogIO:
         call_main: Callable[[Callable[[], Any]], Any] = lambda fn: fn(),
         signal_factory: Callable[[str], Any] | None = None,
         read_timeout: float = 2.0,
+        estop: EmergencyStop | None = None,
     ) -> None:
         self.config = config
         self._catalog_getter = catalog_getter
@@ -58,6 +60,17 @@ class CatalogIO:
         self._read_timeout = read_timeout
         self._motors: dict[str, Any] = {}
         self._signals: dict[str, Any] = {}
+        # Flag PVs that failed to connect. Every snapshot reads every flag, and an
+        # unreachable PV costs the full connection timeout (1-2 s each, ~5 s per snapshot
+        # and 3 snapshots per action on 2026-12-17, when Lightfall had been started without
+        # the cagw-bldmz gateway). Once a PV has failed, later reads return "unknown" at
+        # once while its channel is still unconnected; the channel keeps connecting in the
+        # background and is used as soon as it comes up. preflight() retries them all.
+        self._dead: set[str] = set()
+        # The emergency stop sends a stop to every axis resolved so far (all five after
+        # the first snapshot) and refuses new moves until the operator resets it.
+        self.estop = estop or ESTOP
+        self.estop.register_stopper("exchange_axes", self.stop_all)
 
     # --- resolution -------------------------------------------------------------------
 
@@ -113,14 +126,25 @@ class CatalogIO:
 
     def _read_flag(self, pv: str) -> bool | None:
         try:
-            return _flag(self.signal(pv).get(timeout=self._read_timeout))
+            sig = self.signal(pv)
+        except Exception:  # noqa: BLE001 - unreadable flag is reported as unknown
+            self._dead.add(pv)
+            return None
+        if pv in self._dead and getattr(sig, "connected", None) is False:
+            return None
+        try:
+            value = _flag(sig.get(timeout=self._read_timeout))
         except TypeError:
             try:
-                return _flag(self.signal(pv).get())
-            except Exception:  # noqa: BLE001 - unreadable flag is reported as unknown
+                value = _flag(sig.get())
+            except Exception:  # noqa: BLE001
+                self._dead.add(pv)
                 return None
         except Exception:  # noqa: BLE001
+            self._dead.add(pv)
             return None
+        self._dead.discard(pv)
+        return value
 
     def preflight(self) -> dict[str, Any]:
         """Check, without writing anything, that the exchanger is reachable.
@@ -130,6 +154,7 @@ class CatalogIO:
         command: request PV write access. ``write_access`` None means "not reported";
         the first approved action is then the real test.
         """
+        self._dead.clear()  # retry every flag with the full timeout
         axes: dict[str, dict[str, Any]] = {}
         for key, spec in self.config.axes.items():
             row: dict[str, Any] = {"record": spec.record, "bcs": spec.bcs}
@@ -143,7 +168,8 @@ class CatalogIO:
                 resolved=True,
                 position=_position(dev),
                 soft_limits=_soft_limits(dev),
-                write_access=_write_access(getattr(dev, "user_setpoint", dev)),
+                write_access=_write_access(getattr(dev, "user_setpoint", dev),
+                                           self._read_timeout),
             )
             axes[key] = row
         flags = {
@@ -153,12 +179,14 @@ class CatalogIO:
         commands = {}
         for key, cmd in self.config.commands.items():
             try:
-                access = _write_access(self.signal(cmd.pv))
+                access = _write_access(self.signal(cmd.pv), self._read_timeout)
             except Exception:  # noqa: BLE001
                 access = None
             commands[key] = {"pv": cmd.pv, "write_access": access}
         catalog = self._call_main(self._catalog_getter)
+        import os  # noqa: PLC0415
         return {
+            "ca_addr_list": os.environ.get("EPICS_CA_ADDR_LIST"),
             "catalog_connected": bool(getattr(catalog, "is_connected", False)),
             "axes": axes,
             "flags": flags,
@@ -168,6 +196,11 @@ class CatalogIO:
     # --- writes -----------------------------------------------------------------------
 
     def move(self, axis: str, target: float, timeout: float) -> float | None:
+        label = self.config.axes[axis].label
+        try:
+            self.estop.check()
+        except Exception as exc:
+            raise HardwareError(f"{label}: not moved: {exc}") from exc
         dev = self.motor(axis)
         status = dev.set(target)
         try:
@@ -176,8 +209,24 @@ class CatalogIO:
             try:
                 dev.stop()
             finally:
-                raise HardwareError(f"{self.config.axes[axis].label}: move failed: {exc}") from exc
+                if self.estop.tripped:
+                    raise HardwareError(f"{label}: stopped by the emergency stop") from exc
+                raise HardwareError(f"{label}: move failed: {exc}") from exc
+        if self.estop.tripped:  # the stop may complete the status without an error
+            raise HardwareError(f"{label}: stopped by the emergency stop at "
+                                f"{_position(dev)}")
         return _position(dev)
+
+    def stop_all(self) -> None:
+        """Send a stop to every resolved axis without waiting (emergency stop)."""
+        errors = []
+        for axis, dev in list(self._motors.items()):
+            try:
+                stop_device(dev)
+            except Exception as exc:  # noqa: BLE001 - stop the others regardless
+                errors.append(f"{axis}: {exc}")
+        if errors:
+            raise HardwareError("; ".join(errors))
 
     def command(self, key: str) -> None:
         pv = self.config.commands[key].pv
@@ -218,7 +267,23 @@ def _soft_limits(dev: Any) -> tuple[float, float] | None:
         return None
 
 
-def _write_access(sig: Any) -> bool | None:
+def _write_access(sig: Any, timeout: float = 2.0) -> bool | None:
+    """CA write access, read only once the channel is connected.
+
+    An unconnected ophyd ``EpicsSignal`` (caproto layer) reports ``write_access=True``
+    by default, so reading it before the connection completes reports a read-only
+    channel as writable (2026-12-17: the EPS request PVs, served read-only by the
+    cagw-bldmz gateway, passed preflight and then refused gripper_close). Unconnected
+    or unknown -> None ("not reported").
+    """
+    wait = getattr(sig, "wait_for_connection", None)
+    if wait is not None:
+        try:
+            wait(timeout=timeout)
+        except Exception:  # noqa: BLE001 - not connected: access unknown
+            return None
+    if getattr(sig, "connected", True) is False:
+        return None
     try:
         val = getattr(sig, "write_access")
     except Exception:  # noqa: BLE001
