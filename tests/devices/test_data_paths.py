@@ -1,4 +1,5 @@
 """Detector files are written under /data/<beamline>/<detector>/..."""
+
 from __future__ import annotations
 
 import logging
@@ -42,5 +43,17 @@ def test_andor_and_pimte_use_template(monkeypatch, cls, det):
     dev = make_fake_device(cls)("FAKE:", name="det")
     assert dev.hdf5.write_path_template == f"/data/7.0.1.1/{det}/%Y/%m/%d/".rstrip("/")
     assert str(dev.hdf5.reg_root).replace("\\", "/") == "/data"
-    if cls is PIMTE3:
-        assert dev.hdf5.read_path_template.rstrip("/") == f"/data/7.0.1.1/{det}/%Y/%m/%d/".rstrip("/")
+    assert dev.hdf5.read_path_template.rstrip("/") == f"/data/7.0.1.1/{det}/%Y/%m/%d/".rstrip("/")
+
+
+@pytest.mark.parametrize("cls,det", [(Andor, "andor"), (PIMTE3, "pimte")])
+def test_andor_and_pimte_generate_posix_resource(monkeypatch, cls, det):
+    _set_beamline(monkeypatch, "7.0.1.1")
+    dev = make_fake_device(cls)("FAKE:", name="det")
+    dev.hdf5._fn = f"/data/7.0.1.1/{det}/2026/12/28/sample_000.h5"
+    dev.hdf5._generate_resource({})
+    docs = dict(dev.hdf5.collect_asset_docs())
+    resource = docs["resource"]
+    assert resource["root"] == "/data"
+    assert resource["resource_path"] == f"7.0.1.1/{det}/2026/12/28/sample_000.h5"
+    assert resource["path_semantics"] == "posix"
