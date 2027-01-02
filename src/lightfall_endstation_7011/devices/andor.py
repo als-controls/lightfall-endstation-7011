@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import time
 from collections import OrderedDict
-from pathlib import PurePosixPath
 
 import numpy as np
 from ophyd import (
@@ -23,7 +22,8 @@ from ophyd import (
     SingleTrigger,
     Staged,
 )
-from ophyd.areadetector.base import ADBase, ADComponent as C
+from ophyd.areadetector.base import ADBase
+from ophyd.areadetector.base import ADComponent as C
 from ophyd.areadetector.filestore_mixins import (
     FileStoreHDF5IterativeWrite,
     FileStorePluginBase,
@@ -31,7 +31,7 @@ from ophyd.areadetector.filestore_mixins import (
 from ophyd.areadetector.plugins import ROIStatNPlugin_V23, TransformPlugin
 from ophyd.utils import set_and_wait
 
-from .paths import BeamlineDataComponent
+from .paths import BeamlineDataComponent, PosixFileStorePlugin
 
 logger = logging.getLogger(__name__)
 
@@ -106,22 +106,13 @@ class HDF5PluginSWMR(HDF5Plugin):
 
 
 class HDF5PluginWithFileStore(
-    FramesPerPointNumImages, AndorWarmupFix, HDF5PluginSWMR, FileStoreHDF5IterativeWrite
+    PosixFileStorePlugin,
+    FramesPerPointNumImages,
+    AndorWarmupFix,
+    HDF5PluginSWMR,
+    FileStoreHDF5IterativeWrite,
 ):
-    """Complete HDF5 plugin with file store, warmup fix, and SWMR.
-
-    Uses a POSIX ``reg_root`` so the IOC-side ``/data/`` root is accepted
-    when the client runs on Windows (same fix as the PIMTE3 plugin).
-    """
-
-    @FileStorePluginBase.reg_root.setter
-    def reg_root(self, val):
-        if val is None:
-            val = "/"
-        root = PurePosixPath(val)
-        if not root.is_absolute():
-            raise ValueError(f"The root part of the path must be absolute not {root=}.")
-        self._root = root
+    """Complete HDF5 plugin with file store, warmup fix, and SWMR."""
 
 
 class StageOnFirstTrigger(ADBase):
@@ -212,21 +203,21 @@ class Andor(StageOnFirstTrigger, SingleTrigger, AndorDetector):
         # directly for DDC containers BEFORE accessing them.
 
         # Flat cam signals
-        for attr in ['min_x', 'min_y', 'bin_x', 'bin_y']:
+        for attr in ["min_x", "min_y", "bin_x", "bin_y"]:
             self.cam._set_kind(attr, Kind.config)
 
         # DDC containers: update _component_kinds so kind persists if re-instantiated,
         # AND set the instance kind directly (the DDC is pre-instantiated by super().__init__
         # with Kind.omitted before this fix code runs).
-        self.cam._component_kinds['size'] = Kind.config
-        self.cam._component_kinds['max_size'] = Kind.config
+        self.cam._component_kinds["size"] = Kind.config
+        self.cam._component_kinds["max_size"] = Kind.config
         self.cam.size.kind = Kind.config
         self.cam.max_size.kind = Kind.config
         # Fix sub-signal kinds within each DDC
-        self.cam.size._set_kind('size_x', Kind.config)
-        self.cam.size._set_kind('size_y', Kind.config)
-        self.cam.max_size._set_kind('max_size_x', Kind.config)
-        self.cam.max_size._set_kind('max_size_y', Kind.config)
+        self.cam.size._set_kind("size_x", Kind.config)
+        self.cam.size._set_kind("size_y", Kind.config)
+        self.cam.max_size._set_kind("max_size_x", Kind.config)
+        self.cam.max_size._set_kind("max_size_y", Kind.config)
 
     def stage(self):
         if self._staged in [Staged.yes, Staged.partially]:

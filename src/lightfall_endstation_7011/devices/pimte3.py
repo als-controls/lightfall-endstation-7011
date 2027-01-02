@@ -7,12 +7,12 @@ HDF5 file writing and SWMR support.
 from __future__ import annotations
 
 import logging
-import os
 import time
-from pathlib import PurePosixPath
 
 from ophyd import (
     Component as Cpt,
+)
+from ophyd import (
     DetectorBase,
     EpicsSignalRO,
     EpicsSignalWithRBV,
@@ -22,17 +22,17 @@ from ophyd import (
     SingleTrigger,
     Staged,
 )
-from ophyd.areadetector.base import ADBase, ADComponent as C
+from ophyd.areadetector.base import ADBase
+from ophyd.areadetector.base import ADComponent as C
 from ophyd.areadetector.cam import AreaDetectorCam
 from ophyd.areadetector.filestore_mixins import (
     FileStoreHDF5IterativeWrite,
     FileStorePluginBase,
-    resource_factory,
 )
 from ophyd.areadetector.plugins import ROIStatNPlugin_V23, TransformPlugin
 from ophyd.utils import set_and_wait
 
-from .paths import BeamlineDataComponent
+from .paths import BeamlineDataComponent, PosixFileStorePlugin
 
 logger = logging.getLogger(__name__)
 
@@ -63,68 +63,13 @@ class HDF5PluginSWMR(HDF5Plugin):
         self.stage_sigs["swmr_mode"] = 1
 
 
-class HDF5PluginWithFileStore(FramesPerPointNumImages, HDF5PluginSWMR, FileStoreHDF5IterativeWrite):
-    """Complete HDF5 plugin with file store and SWMR.
-
-    Forces POSIX path semantics throughout so that IOC-side Linux paths
-    (e.g. /data/) work correctly when the client runs on Windows.
-
-    Upstream ophyd uses platform-aware PurePath in several places
-    (reg_root, read_path_template, _generate_resource) which breaks
-    cross-platform usage.  See: https://github.com/bluesky/ophyd/issues/XXXX
-    """
-
-    path_semantics = "posix"
-
-    @FileStorePluginBase.reg_root.setter
-    def reg_root(self, val):
-        if val is None:
-            val = "/"
-        root = PurePosixPath(val)
-        if not root.is_absolute():
-            raise ValueError(
-                f"The root part of the path must be absolute not {root=}."
-            )
-        self._root = root
-
-    @property
-    def read_path_template(self):
-        if self._read_path_template is None:
-            ret = PurePosixPath(self.write_path_template)
-        else:
-            ret = PurePosixPath(self._read_path_template)
-        ret = self._ensure_absolute_under_root(ret)
-        return str(ret) + "/"
-
-    @read_path_template.setter
-    def read_path_template(self, val):
-        if val is not None:
-            val = str(PurePosixPath(val)) + "/"
-        self._read_path_template = val
-
-    def _generate_resource(self, resource_kwargs):
-        """Override to use PurePosixPath for fn.relative_to()."""
-        fn = PurePosixPath(self._fn).relative_to(self.reg_root)
-        resource, self._datum_factory = resource_factory(
-            spec=self.filestore_spec,
-            root=str(self.reg_root),
-            resource_path=str(fn),
-            resource_kwargs=resource_kwargs,
-            path_semantics=self.path_semantics,
-        )
-
-        if self._reg is not None:
-            self._resource_uid = self._reg.register_resource(
-                rpath=resource["resource_path"],
-                rkwargs=resource["resource_kwargs"],
-                root=resource["root"],
-                spec=resource["spec"],
-                path_semantics=resource["path_semantics"],
-            )
-            resource["uid"] = self._resource_uid
-
-        self._resource_uid = resource["uid"]
-        self._asset_docs_cache.append(("resource", resource))
+class HDF5PluginWithFileStore(
+    PosixFileStorePlugin,
+    FramesPerPointNumImages,
+    HDF5PluginSWMR,
+    FileStoreHDF5IterativeWrite,
+):
+    """Complete HDF5 plugin with file store and SWMR."""
 
 
 class StageOnFirstTrigger(ADBase):
@@ -252,21 +197,21 @@ class PIMTE3(StageOnFirstTrigger, SingleTrigger, DetectorBase):
         # directly for DDC containers BEFORE accessing them.
 
         # Flat cam signals
-        for attr in ['min_x', 'min_y', 'bin_x', 'bin_y']:
+        for attr in ["min_x", "min_y", "bin_x", "bin_y"]:
             self.cam._set_kind(attr, Kind.config)
 
         # DDC containers: update _component_kinds so kind persists if re-instantiated,
         # AND set the instance kind directly (the DDC is pre-instantiated by super().__init__
         # with Kind.omitted before this fix code runs).
-        self.cam._component_kinds['size'] = Kind.config
-        self.cam._component_kinds['max_size'] = Kind.config
+        self.cam._component_kinds["size"] = Kind.config
+        self.cam._component_kinds["max_size"] = Kind.config
         self.cam.size.kind = Kind.config
         self.cam.max_size.kind = Kind.config
         # Fix sub-signal kinds within each DDC
-        self.cam.size._set_kind('size_x', Kind.config)
-        self.cam.size._set_kind('size_y', Kind.config)
-        self.cam.max_size._set_kind('max_size_x', Kind.config)
-        self.cam.max_size._set_kind('max_size_y', Kind.config)
+        self.cam.size._set_kind("size_x", Kind.config)
+        self.cam.size._set_kind("size_y", Kind.config)
+        self.cam.max_size._set_kind("max_size_x", Kind.config)
+        self.cam.max_size._set_kind("max_size_y", Kind.config)
 
     def stage(self):
         if self._staged == Staged.yes:
